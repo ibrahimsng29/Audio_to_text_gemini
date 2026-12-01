@@ -2,7 +2,9 @@
 
 Application web qui transcrit et analyse des enregistrements audio (micro ou fichier) avec Google Gemini :
 résumé, plan de cours + quiz, compte-rendu de réunion, liste de tâches, transcription brute.
-Les résultats sont modifiables, traduisibles et peuvent être envoyés en PDF par e-mail.
+Les résultats sont modifiables (sauvegarde automatique), traduisibles et peuvent être envoyés en PDF par e-mail.
+Le format « Audio seul » garde un enregistrement sans l'analyser, dans la section « Audios seuls » de la bibliothèque :
+il peut y être réécouté, téléchargé, puis analysé plus tard.
 
 ## Démarrage
 
@@ -85,6 +87,9 @@ avoir été confirmé, son mot de passe est invalidé au passage.
   mais pas l'audio, et un message l'indique. L'espace utilisé s'affiche sous l'adresse e-mail.
 - **Limites par utilisateur et par heure** : 20 analyses, 30 traductions, 10 envois de PDF (5 destinataires maximum
   par envoi). Connexion et inscription : 10 tentatives par 15 minutes et par adresse IP.
+- **Sauvegarde automatique** : les corrections du texte sont enregistrées 1,2 s après la dernière frappe, ainsi qu'au
+  changement de document, à la déconnexion et à la fermeture de l'onglet.
+- **Audio seul** : l'audio est stocké (même quota de stockage, 60 par heure et par utilisateur) sans appel à Gemini.
 - **Annulation** : si l'utilisateur annule, l'appel à Gemini est interrompu et rien n'est enregistré.
 
 ## Tests
@@ -106,7 +111,9 @@ npm test
 | GET | `/api/moi` | E-mail et espace de stockage utilisé. |
 | POST | `/transcrire` | Formulaire multipart : `audio`, `mode`, `titreSource`. |
 | GET | `/historique?avant=<date ISO>` | 30 transcriptions par page, plus récentes d'abord. |
-| PATCH | `/historique/:id` | Enregistre le texte modifié. |
+| POST | `/audios` | Sauvegarde l'audio seul, sans analyse. Multipart : `audio`, `titreSource`. |
+| POST | `/historique/:id/analyser` | Analyse un audio déjà sauvegardé. JSON : `{ mode }`. |
+| PATCH | `/historique/:id` | Enregistre le texte modifié (appelé automatiquement par l'interface). |
 | DELETE | `/historique/:id` | Supprime la transcription et son audio. |
 | GET | `/audio/:id` | Fichier audio d'une transcription. |
 | POST | `/traduire` | `texteOriginal`, `langueCible`. |
