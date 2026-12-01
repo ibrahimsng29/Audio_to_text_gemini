@@ -1,0 +1,812 @@
+<title>Atelier de frappe</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Sora:wght@400;600;700&display=swap">
+<style>
+/* Layout: one centred column — settings strip, "screen" with the text, a physical ANSI QWERTY board under it, results and history below */
+:root {
+  --bg: #e6e9ef;
+  --screen: #fbfcfe;
+  --panel: #ffffff;
+  --fg: #1b2333;
+  --muted: #687185;
+  --faint: #b9c0cd;
+  --accent: #2f5bea;
+  --accent-soft: #dde5fd;
+  --ok: #1d8a5a;
+  --bad: #d23c4a;
+  --bad-soft: #f9dde0;
+  --line: #d5dae4;
+  --case: #c9ced8;
+  --case-edge: #aeb5c3;
+  --cap: #fdfdfe;
+  --cap-top: #f1f3f7;
+  --cap-side: #b9c0cd;
+  --legend: #3a4357;
+  --pace: #e0912b;
+  /* finger colours */
+  --f0: #f3c6cf; --f1: #f6d7b4; --f2: #f4ebb0; --f3: #c9ebc2; --f4: #bfe3ef; --f5: #c9d3f6; --f6: #dccbf3; --f7: #f2c9e6; --f8: #dfe3ea;
+  --f-display: "Sora", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11141b; --screen: #171c26; --panel: #181d27; --fg: #e4e8f1; --muted: #8b93a6; --faint: #485165;
+    --accent: #7d9cff; --accent-soft: #263257; --ok: #4fcf94; --bad: #ff6b78; --bad-soft: #3d1f26; --line: #283041;
+    --case: #1d222c; --case-edge: #0b0d12; --cap: #2c323e; --cap-top: #343b48; --cap-side: #15191f; --legend: #d5dae4; --pace: #f2a64a;
+    --f0: #5a3039; --f1: #5a4128; --f2: #55502a; --f3: #2f4f33; --f4: #284b57; --f5: #313e66; --f6: #47355f; --f7: #5a3150; --f8: #353b47;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11141b; --screen: #171c26; --panel: #181d27; --fg: #e4e8f1; --muted: #8b93a6; --faint: #485165;
+  --accent: #7d9cff; --accent-soft: #263257; --ok: #4fcf94; --bad: #ff6b78; --bad-soft: #3d1f26; --line: #283041;
+  --case: #1d222c; --case-edge: #0b0d12; --cap: #2c323e; --cap-top: #343b48; --cap-side: #15191f; --legend: #d5dae4; --pace: #f2a64a;
+  --f0: #5a3039; --f1: #5a4128; --f2: #55502a; --f3: #2f4f33; --f4: #284b57; --f5: #313e66; --f6: #47355f; --f7: #5a3150; --f8: #353b47;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--f-display);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 24px 48px;
+}
+.wrap { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+h1 { font-size: 1.45rem; margin: 0; letter-spacing: -0.02em; }
+h1 span { color: var(--accent); }
+h2 { font-size: 0.95rem; margin: 0 0 8px; }
+.hint { color: var(--muted); font-size: 0.8rem; }
+kbd { font-family: var(--f-mono); font-size: 0.72rem; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 1px 5px; background: var(--panel); color: var(--fg); }
+
+.bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.group { display: flex; gap: 2px; align-items: center; flex-wrap: wrap; }
+.group-label { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-right: 6px; }
+.opt { font: 500 0.8rem var(--f-mono); background: none; border: 0; color: var(--muted); padding: 5px 8px; border-radius: 6px; cursor: pointer; }
+.opt:hover { color: var(--fg); }
+.opt[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.opt:focus-visible, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sep { width: 1px; height: 20px; background: var(--line); }
+
+.screen { background: var(--screen); border: 1px solid var(--line); border-radius: 14px; padding: 18px 22px 14px; box-shadow: 0 1px 0 var(--line), 0 12px 30px -20px rgba(20, 30, 60, 0.35); }
+.live { display: flex; gap: 20px; align-items: baseline; font-family: var(--f-mono); min-height: 2rem; flex-wrap: wrap; }
+.live .big { font-size: 1.6rem; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.live .small { font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.live .focus { margin-left: auto; font-size: 0.78rem; color: var(--muted); }
+.live .focus b { color: var(--bad); font-weight: 700; }
+.window {
+  --lh: 2.3em;
+  position: relative; height: calc(var(--lh) * 3); overflow: hidden;
+  font-family: var(--f-mono); font-size: clamp(1.1rem, 2.5vw, 1.5rem); line-height: var(--lh);
+  cursor: text; margin-top: 6px;
+}
+.words { display: flex; flex-wrap: wrap; column-gap: 0.62em; transition: transform 0.15s ease; }
+.word { display: inline-flex; border-bottom: 2px solid transparent; line-height: calc(var(--lh) - 0.5em); margin-block: 0.25em; }
+.word.err { border-bottom-color: var(--bad); }
+.l { color: var(--faint); }
+.l.ok { color: var(--fg); }
+.l.ko { color: var(--bad); background: var(--bad-soft); border-radius: 2px; }
+.l.extra { color: var(--bad); opacity: 0.7; }
+.caret { position: absolute; width: 2px; background: var(--accent); border-radius: 1px; transition: left 0.08s linear, top 0.08s linear; pointer-events: none; }
+.caret.blink { animation: blink 1s step-end infinite; }
+.pace { position: absolute; width: 2px; background: var(--pace); opacity: 0.55; border-radius: 1px; transition: left 0.1s linear, top 0.1s linear; pointer-events: none; }
+@keyframes blink { 50% { opacity: 0; } }
+.blur-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 0.92rem; color: var(--fg); background: color-mix(in srgb, var(--screen) 72%, transparent); backdrop-filter: blur(3px); cursor: pointer; border-radius: 8px; }
+#field { position: absolute; opacity: 0; left: 0; top: 0; width: 1px; height: 1px; border: 0; padding: 0; }
+.screen-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.btn { font: 600 0.82rem var(--f-display); background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.legend-pace { font-size: 0.74rem; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.legend-pace i { display: inline-block; width: 2px; height: 14px; background: var(--pace); }
+
+/* ---------- physical keyboard ---------- */
+.kb-wrap { overflow-x: auto; }
+.kb {
+  --u: clamp(19px, calc((100vw - 64px) / 15.6), 54px);
+  width: calc(var(--u) * 15 + 24px); margin: 0 auto; padding: 12px;
+  background: linear-gradient(180deg, var(--case), color-mix(in srgb, var(--case) 85%, var(--case-edge)));
+  border-radius: 14px; border-bottom: 6px solid var(--case-edge);
+  box-shadow: 0 18px 30px -18px rgba(10, 15, 30, 0.5);
+  display: flex; flex-direction: column; gap: 3px;
+  font-family: var(--f-mono);
+}
+.row { display: flex; gap: 3px; }
+.key {
+  position: relative; flex: 0 0 calc(var(--u) * var(--w, 1) - 3px); height: calc(var(--u) - 3px);
+  background: var(--cap-side); border-radius: 6px; padding: 0 2px 4px;
+  transition: transform 0.05s, padding 0.05s;
+}
+.key .top {
+  height: 100%; border-radius: 5px;
+  background: linear-gradient(180deg, var(--cap-top), var(--cap));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.35);
+  display: flex; flex-direction: column; justify-content: center; align-items: center;
+  font-size: calc(var(--u) * 0.28); color: var(--legend); line-height: 1.05; overflow: hidden;
+}
+.key .top small { font-size: 0.72em; opacity: 0.6; }
+.key.mod .top { font-size: calc(var(--u) * 0.2); align-items: flex-start; padding-left: 6px; color: var(--muted); }
+.kb.fingers .key[data-f] .top { background: linear-gradient(180deg, color-mix(in srgb, var(--fc) 70%, var(--cap-top)), var(--fc)); }
+.key.bump .top::after { content: ""; position: absolute; bottom: 9px; left: 50%; width: 26%; height: 2px; transform: translateX(-50%); border-radius: 2px; background: var(--legend); opacity: 0.45; }
+.key.down { padding-bottom: 1px; transform: translateY(3px); }
+.key.next { box-shadow: 0 0 0 2px var(--accent); }
+.key.next .top { color: var(--accent); font-weight: 700; }
+.key.miss { animation: miss 0.25s; }
+@keyframes miss { 0%, 100% { box-shadow: 0 0 0 0 var(--bad); } 40% { box-shadow: 0 0 0 3px var(--bad); } }
+.kb.heat .key[data-c] .top { background: color-mix(in srgb, var(--bad) calc(var(--h, 0) * 100%), var(--cap)); }
+.kb.heat .key[data-c] .top small.rate { opacity: 1; color: var(--fg); }
+.fingers-legend { display: flex; flex-wrap: wrap; gap: 6px 10px; justify-content: center; font-size: 0.72rem; color: var(--muted); margin-top: 10px; }
+.fingers-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.fingers-legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; background: var(--fc); border: 1px solid var(--line); }
+.kb-caption { text-align: center; font-size: 0.78rem; color: var(--muted); margin-top: 8px; }
+
+/* ---------- results ---------- */
+.results { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 22px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px 32px; }
+.headline { display: flex; flex-direction: column; gap: 14px; }
+.metric .k { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+.metric .v { font-family: var(--f-mono); font-variant-numeric: tabular-nums; font-weight: 700; font-size: 2.6rem; color: var(--accent); line-height: 1.1; }
+.metric .v.sm { font-size: 1.7rem; color: var(--fg); }
+.level { display: inline-block; font-size: 0.74rem; font-weight: 600; padding: 3px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); }
+.pb { font-size: 0.76rem; color: var(--ok); font-weight: 600; }
+.detail { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.chart { width: 100%; height: 130px; }
+.chart text { fill: var(--muted); font: 10px var(--f-mono); }
+.chart-legend { display: flex; gap: 14px; font-size: 0.72rem; color: var(--muted); flex-wrap: wrap; }
+.chart-legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.stats .metric .v { font-size: 1.05rem; color: var(--fg); font-weight: 500; }
+.keys { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.8rem; color: var(--muted); }
+.chip { font-family: var(--f-mono); background: var(--bad-soft); color: var(--bad); border-radius: 5px; padding: 2px 7px; }
+.chip.slow { background: var(--accent-soft); color: var(--accent); }
+
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+.tablewrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
+td { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+td.w { color: var(--accent); font-weight: 700; }
+.example { font-size: 0.7rem; color: var(--muted); font-style: italic; }
+.conf { display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 6px; }
+.conf div { font-family: var(--f-mono); text-align: center; border-radius: 6px; padding: 5px 0 4px; background: var(--bg); font-size: 0.9rem; }
+.conf div small { display: block; font-size: 0.62rem; color: var(--muted); }
+.conf .bar-c { height: 3px; margin: 3px 6px 0; border-radius: 2px; background: var(--line); overflow: hidden; }
+.conf .bar-c b { display: block; height: 100%; background: var(--ok); }
+.sub { font-size: 0.78rem; color: var(--muted); margin: -4px 0 10px; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+
+@media (max-width: 680px) {
+  .results, .two { grid-template-columns: minmax(0, 1fr); }
+  .headline { flex-direction: row; flex-wrap: wrap; gap: 20px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sep { display: none; }
+  .screen { padding: 14px; }
+  .live .focus { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .words, .caret, .pace, .key { transition: none; }
+  .caret.blink, .key.miss { animation: none; }
+}
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>Atelier de <span>frappe</span></h1>
+    <div class="hint"><kbd>Tab</kbd> ou <kbd>Échap</kbd> pour recommencer</div>
+  </header>
+
+  <div class="bar" role="toolbar" aria-label="Réglages du test">
+    <div class="group" data-set="mode">
+      <span class="group-label">Mode</span>
+      <button class="opt" data-v="time">temps</button>
+      <button class="opt" data-v="words">mots</button>
+      <button class="opt" data-v="train">entraînement</button>
+    </div>
+    <div class="sep"></div>
+    <div class="group" data-set="len"></div>
+    <div class="sep"></div>
+    <div class="group" data-set="lang">
+      <span class="group-label">Langue</span>
+      <button class="opt" data-v="en">anglais</button>
+      <button class="opt" data-v="fr">français</button>
+    </div>
+    <div class="sep"></div>
+    <div class="group" data-set="punct"><button class="opt" data-v="on" data-toggle>ponctuation</button></div>
+    <div class="group" data-set="nums"><button class="opt" data-v="on" data-toggle>chiffres</button></div>
+    <div class="sep"></div>
+    <div class="group" data-set="emu"><button class="opt" data-v="on" data-toggle title="Les touches de votre clavier physique produisent les caractères QWERTY, même si votre système est en AZERTY">émulation QWERTY</button></div>
+    <div class="group" data-set="sound"><button class="opt" data-v="on" data-toggle>son</button></div>
+    <div class="group" data-set="pace"><button class="opt" data-v="on" data-toggle title="Un second curseur avance à la vitesse de votre record">curseur record</button></div>
+    <div class="group" data-set="kb"><button class="opt" data-v="on" data-toggle>clavier</button></div>
+  </div>
+
+  <section class="screen" id="stage">
+    <div class="live">
+      <span class="big" id="liveMain">30</span>
+      <span class="small" id="liveSub">commencez à taper pour lancer le chrono</span>
+      <span class="focus" id="liveFocus"></span>
+    </div>
+    <div class="window" id="win">
+      <div class="words" id="words"></div>
+      <div class="pace" id="pace" hidden></div>
+      <div class="caret blink" id="caret"></div>
+      <div class="blur-note" id="blur" hidden>Cliquez ici ou appuyez sur une touche pour reprendre</div>
+    </div>
+    <input id="field" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Zone de frappe">
+    <div class="screen-foot">
+      <span class="legend-pace" id="paceLegend" hidden><i></i><span id="paceText"></span></span>
+      <button class="btn" id="restart">Nouveau texte</button>
+    </div>
+  </section>
+
+  <section class="results" id="results" hidden aria-live="polite">
+    <div class="headline">
+      <div class="metric"><div class="k">mots / minute</div><div class="v" id="rWpm">0</div><span class="level" id="rLevel"></span> <div class="pb" id="rPb" hidden>Nouveau record</div></div>
+      <div class="metric"><div class="k">précision</div><div class="v sm" id="rAcc">0 %</div></div>
+    </div>
+    <div class="detail">
+      <svg class="chart" id="chart" viewBox="0 0 600 130" preserveAspectRatio="none" aria-label="Vitesse seconde par seconde"></svg>
+      <div class="chart-legend"><span><i style="background:var(--accent)"></i>vitesse</span><span><i style="background:var(--faint)"></i>vitesse brute</span><span><i style="background:var(--bad)"></i>erreurs</span></div>
+      <div class="stats">
+        <div class="metric"><div class="k">brut</div><div class="v" id="rRaw">0</div></div>
+        <div class="metric"><div class="k">régularité</div><div class="v" id="rCons">0 %</div></div>
+        <div class="metric"><div class="k">meilleure rafale</div><div class="v" id="rBurst">0</div></div>
+        <div class="metric"><div class="k" title="justes / fausses / en trop / oubliées">caractères</div><div class="v" id="rChars">0/0/0/0</div></div>
+      </div>
+      <div class="keys" id="rKeys"></div>
+      <div class="keys" id="rBigrams"></div>
+    </div>
+  </section>
+
+  <section id="kbSection">
+    <div class="kb-wrap"><div class="kb fingers" id="kb" aria-hidden="true"></div></div>
+    <div class="fingers-legend" id="fLegend"></div>
+    <div class="kb-caption" id="kbCaption" hidden>Carte des erreurs de ce test : plus la touche est rouge, plus vous vous y êtes trompé.</div>
+  </section>
+
+  <section class="two">
+    <div class="panel">
+      <h2>Vos touches</h2>
+      <p class="sub">Vitesse de chaque lettre par rapport à l'objectif de 35 mots/min, sur tous vos tests. Le mode entraînement fait travailler les plus faibles.</p>
+      <div class="conf" id="conf"></div>
+    </div>
+    <div class="panel">
+      <h2>Historique</h2>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Date</th><th>Test</th><th>MPM</th><th>Préc.</th><th>Rég.</th></tr></thead>
+          <tbody id="hist"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+/* ---------- data ---------- */
+const EN = "the be to of and a in that have it for not on with he as you do at this but his by from they we say her she or an will my one all would there their what so up out if about who get which go me when make can like time no just him know take people into year your good some could them see other than then now look only come its over think also back after use two how our work first well way even new want because any these give day most us great between need large often hand high place hold turn small number off always move play spell air away animal house point page letter mother answer found study still learn should world tree city earth eye light thought head under story saw left few while along might close something seem next hard open example begin life those both paper together group music river car feet care second book carry took science eat room friend began idea fish mountain stop once base hear horse cut sure watch color face wood main enough plain girl usual young ready above ever red list though feel talk bird soon body dog family direct pose leave song measure door product black short class wind question happen complete ship area half rock order fire south problem piece told knew pass since top whole king space heard best hour better true during hundred five remember step early west ground interest reach fast verb sing listen six table travel less morning ten simple several vowel toward war lay against pattern slow center love person money serve appear road map rain rule govern pull cold notice voice keyboard quick jump zero quiet quite size join judge major object query extra exact box fix mix yellow early young equal quality value jazz puzzle frozen lazy".split(" ");
+const FR = "de la le et les des en un une du que est pour qui dans par plus pas au sur ne se ce il elle nous vous ils avec son sa ses mais comme on tout faire etre avoir aller voir savoir pouvoir vouloir venir dire prendre donner trouver parler mettre passer rester penser regarder aimer croire demander temps jour annee monde vie homme femme enfant main chose fois partie maison pays mot ville travail eau tete point heure ami pere mere nuit porte question raison moment place cote terre ecole livre histoire idee facon besoin groupe probleme soir matin semaine mois grand petit nouveau bon premier dernier autre meme seul jeune long beau vrai haut fort plein simple facile possible important general blanc noir rouge vert bleu tres bien encore aussi deja toujours jamais souvent ici maintenant apres avant pendant depuis sans sous entre vers chez contre parce quand comment pourquoi combien rien personne chaque quelque plusieurs beaucoup peu trop assez ensemble ainsi alors donc pourtant enfin lumiere musique voiture chemin route mer ciel soleil arbre fleur jardin cafe table chambre fenetre clavier ecran doigt vitesse lettre phrase texte page debut fin exemple reponse ordre forme force voix regard hiver printemps automne rapide lent ecrire lire apprendre comprendre ouvrir fermer partir arriver entrer sortir tenir sentir vivre suivre devenir commencer finir garder porter montrer chercher jouer marcher courir manger boire dormir attendre entendre rendre perdre gagner payer acheter vendre appeler laisser oublier essayer famille argent nom projet niveau zone action vue genre art ligne cas lieu journee".split(" ");
+const PUNCT = [",", ",", ".", ".", "?", "!", ";", ":", "'s"];
+
+// Physical key code -> [normal, shift] on US QWERTY
+const QW = {
+  Backquote: ["`", "~"], Digit1: ["1", "!"], Digit2: ["2", "@"], Digit3: ["3", "#"], Digit4: ["4", "$"], Digit5: ["5", "%"], Digit6: ["6", "^"], Digit7: ["7", "&"], Digit8: ["8", "*"], Digit9: ["9", "("], Digit0: ["0", ")"], Minus: ["-", "_"], Equal: ["=", "+"],
+  KeyQ: ["q", "Q"], KeyW: ["w", "W"], KeyE: ["e", "E"], KeyR: ["r", "R"], KeyT: ["t", "T"], KeyY: ["y", "Y"], KeyU: ["u", "U"], KeyI: ["i", "I"], KeyO: ["o", "O"], KeyP: ["p", "P"], BracketLeft: ["[", "{"], BracketRight: ["]", "}"], Backslash: ["\\", "|"],
+  KeyA: ["a", "A"], KeyS: ["s", "S"], KeyD: ["d", "D"], KeyF: ["f", "F"], KeyG: ["g", "G"], KeyH: ["h", "H"], KeyJ: ["j", "J"], KeyK: ["k", "K"], KeyL: ["l", "L"], Semicolon: [";", ":"], Quote: ["'", "\""],
+  KeyZ: ["z", "Z"], KeyX: ["x", "X"], KeyC: ["c", "C"], KeyV: ["v", "V"], KeyB: ["b", "B"], KeyN: ["n", "N"], KeyM: ["m", "M"], Comma: [",", "<"], Period: [".", ">"], Slash: ["/", "?"],
+  Space: [" ", " "], IntlBackslash: ["\\", "|"]
+};
+const CHAR2KEY = {};
+for (const [code, [n, s]] of Object.entries(QW)) { if (!(n in CHAR2KEY)) CHAR2KEY[n] = { code, shift: false }; if (!(s in CHAR2KEY)) CHAR2KEY[s] = { code, shift: true }; }
+
+// fingers: 0 L pinky, 1 L ring, 2 L middle, 3 L index, 4 R index, 5 R middle, 6 R ring, 7 R pinky, 8 thumbs
+const FINGER_NAMES = ["auriculaire G", "annulaire G", "majeur G", "index G", "index D", "majeur D", "annulaire D", "auriculaire D", "pouces"];
+const ROWS = [
+  [["Backquote", 1, 0], ["Digit1", 1, 0], ["Digit2", 1, 1], ["Digit3", 1, 2], ["Digit4", 1, 3], ["Digit5", 1, 3], ["Digit6", 1, 4], ["Digit7", 1, 4], ["Digit8", 1, 5], ["Digit9", 1, 6], ["Digit0", 1, 7], ["Minus", 1, 7], ["Equal", 1, 7], ["Backspace", 2, 7, "⌫ retour"]],
+  [["Tab", 1.5, 0, "tab"], ["KeyQ", 1, 0], ["KeyW", 1, 1], ["KeyE", 1, 2], ["KeyR", 1, 3], ["KeyT", 1, 3], ["KeyY", 1, 4], ["KeyU", 1, 4], ["KeyI", 1, 5], ["KeyO", 1, 6], ["KeyP", 1, 7], ["BracketLeft", 1, 7], ["BracketRight", 1, 7], ["Backslash", 1.5, 7]],
+  [["CapsLock", 1.75, 0, "caps"], ["KeyA", 1, 0], ["KeyS", 1, 1], ["KeyD", 1, 2], ["KeyF", 1, 3], ["KeyG", 1, 3], ["KeyH", 1, 4], ["KeyJ", 1, 4], ["KeyK", 1, 5], ["KeyL", 1, 6], ["Semicolon", 1, 7], ["Quote", 1, 7], ["Enter", 2.25, 7, "entrée"]],
+  [["ShiftLeft", 2.25, 0, "⇧ shift"], ["KeyZ", 1, 0], ["KeyX", 1, 1], ["KeyC", 1, 2], ["KeyV", 1, 3], ["KeyB", 1, 3], ["KeyN", 1, 4], ["KeyM", 1, 4], ["Comma", 1, 5], ["Period", 1, 6], ["Slash", 1, 7], ["ShiftRight", 2.75, 7, "⇧ shift"]],
+  [["ControlLeft", 1.25, null, "ctrl"], ["MetaLeft", 1.25, null, "◆"], ["AltLeft", 1.25, null, "alt"], ["Space", 6.25, 8, ""], ["AltRight", 1.25, null, "alt"], ["MetaRight", 1.25, null, "◆"], ["ContextMenu", 1.25, null, "☰"], ["ControlRight", 1.25, null, "ctrl"]]
+];
+const TARGET_MS = 60000 / 175; // 35 wpm = 175 chars/min
+const LEVELS = [[0, "Débutant"], [30, "En progrès"], [45, "Dans la moyenne"], [60, "Bon"], [75, "Rapide"], [95, "Très rapide"], [120, "Élite"]];
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+const settings = Object.assign({ mode: "time", len: 30, lang: "en", punct: "off", nums: "off", emu: "on", sound: "on", pace: "on", kb: "on" }, store.get("frappe2.settings", {}));
+const LENS = { time: [15, 30, 60, 120], words: [10, 25, 50, 100], train: [25, 50, 100] };
+let keyStats = store.get("frappe2.keys", {}); // char -> {n, err, ema}
+
+/* ---------- keyboard ---------- */
+const keyEls = {};
+function buildKeyboard() {
+  const kb = $("kb");
+  kb.innerHTML = ROWS.map(row => '<div class="row">' + row.map(([code, w, f, label]) => {
+    const q = QW[code];
+    let legend;
+    if (label !== undefined) legend = label;
+    else if (/^Key/.test(code)) legend = q[1];
+    else legend = `<small>${esc(q[1])}</small>${esc(q[0])}`;
+    const cls = "key" + (label !== undefined && code !== "Space" ? " mod" : "") + (code === "KeyF" || code === "KeyJ" ? " bump" : "");
+    const fattr = f === null ? "" : ` data-f="${f}" style="--w:${w};--fc:var(--f${f})"`;
+    return `<div class="${cls}" data-code="${code}"${f === null ? ` style="--w:${w}"` : fattr}${q && code !== "Space" ? ` data-c="${esc(q[0])}"` : ""}><div class="top">${legend}</div></div>`;
+  }).join("") + "</div>").join("");
+  kb.querySelectorAll(".key").forEach(k => keyEls[k.dataset.code] = k);
+  $("fLegend").innerHTML = FINGER_NAMES.map((n, i) => `<span style="--fc:var(--f${i})"><i></i>${n}</span>`).join("");
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c])); }
+let nextMarked = [];
+function markNext() {
+  nextMarked.forEach(el => el.classList.remove("next")); nextMarked = [];
+  if (!S || S.ended) return;
+  const t = S.targets[S.idx] || "", v = S.typed[S.idx] || "";
+  let ch;
+  if (v.length < t.length && t.startsWith(v)) ch = t[v.length];
+  else if (v === t) ch = " ";
+  else return;
+  const k = CHAR2KEY[ch]; if (!k) return;
+  const add = (c) => { const el = keyEls[c]; if (el) { el.classList.add("next"); nextMarked.push(el); } };
+  add(k.code);
+  if (k.shift) { const f = keyEls[k.code] && +keyEls[k.code].dataset.f; add(f <= 3 ? "ShiftRight" : "ShiftLeft"); }
+}
+function press(code, on) { const el = keyEls[code]; if (el) el.classList.toggle("down", on); }
+function flashMiss(ch) { const k = CHAR2KEY[ch]; const el = k && keyEls[k.code]; if (!el) return; el.classList.remove("miss"); void el.offsetWidth; el.classList.add("miss"); }
+
+/* ---------- sound: synthesized switch click ---------- */
+let actx = null, noiseBuf = null;
+function audio() {
+  if (settings.sound !== "on") return null;
+  try {
+    if (!actx) {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.05, actx.sampleRate);
+      const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (actx.state === "suspended") actx.resume();
+  } catch (e) { return null; }
+  return actx;
+}
+function click(kind) {
+  const a = audio(); if (!a) return;
+  const t = a.currentTime, jit = 0.9 + Math.random() * 0.2;
+  const src = a.createBufferSource(); src.buffer = noiseBuf;
+  const bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 1.6;
+  bp.frequency.value = (kind === "space" ? 1400 : 3600) * jit;
+  const g = a.createGain();
+  const peak = kind === "space" ? 0.35 : 0.28;
+  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.001, t + (kind === "space" ? 0.05 : 0.03));
+  src.connect(bp).connect(g).connect(a.destination); src.start(t); src.stop(t + 0.06);
+  // low "thock"
+  const o = a.createOscillator(), og = a.createGain();
+  o.frequency.setValueAtTime((kind === "space" ? 120 : 170) * jit, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.04);
+  og.gain.setValueAtTime(kind === "space" ? 0.22 : 0.12, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+  o.connect(og).connect(a.destination); o.start(t); o.stop(t + 0.06);
+  if (kind === "error") {
+    const e = a.createOscillator(), eg = a.createGain(); e.type = "triangle"; e.frequency.value = 220;
+    eg.gain.setValueAtTime(0.08, t); eg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    e.connect(eg).connect(a.destination); e.start(t); e.stop(t + 0.13);
+  }
+}
+
+/* ---------- word generation ---------- */
+function weakness(ch) {
+  const s = keyStats[ch];
+  if (!s || s.n < 8) return 1.6; // little data: worth practising
+  const conf = TARGET_MS / s.ema;
+  const err = s.err / s.n;
+  return Math.max(0.05, (1 / Math.min(conf, 2)) * (1 + 6 * err));
+}
+function focusLetters() {
+  return "abcdefghijklmnopqrstuvwxyz".split("").map(c => [c, weakness(c)]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0]);
+}
+function pickWord(src, focus) {
+  if (!focus) return src[Math.floor(Math.random() * src.length)];
+  // 70% of words contain a focus letter, weighted by how weak their letters are
+  if (Math.random() < 0.3) return src[Math.floor(Math.random() * src.length)];
+  let best = null, bestScore = -1;
+  for (let k = 0; k < 14; k++) {
+    const w = src[Math.floor(Math.random() * src.length)];
+    let sc = 0; for (const c of w) if (focus.includes(c)) sc += weakness(c);
+    sc = sc / Math.sqrt(w.length) + Math.random() * 0.2;
+    if (sc > bestScore) { bestScore = sc; best = w; }
+  }
+  return best;
+}
+function makeWords(n) {
+  const src = settings.mode === "train" ? EN : (settings.lang === "fr" ? FR : EN);
+  const focus = settings.mode === "train" ? S.focus : null;
+  const out = [];
+  let capNext = settings.punct === "on";
+  for (let i = 0; i < n; i++) {
+    let w;
+    if (settings.nums === "on" && Math.random() < 0.1) w = String(Math.floor(Math.random() * 10 ** (1 + Math.floor(Math.random() * 3))));
+    else {
+      w = pickWord(src, focus);
+      if (out.length && w === out[out.length - 1]) w = pickWord(src, focus);
+    }
+    if (settings.punct === "on") {
+      if (capNext) { w = w[0].toUpperCase() + w.slice(1); capNext = false; }
+      if (Math.random() < 0.15) { const p = PUNCT[Math.floor(Math.random() * PUNCT.length)]; w += p; if (".?!".includes(p)) capNext = true; }
+    }
+    out.push(w);
+  }
+  return out;
+}
+
+/* ---------- settings bar ---------- */
+function renderBar() {
+  document.querySelectorAll(".bar .group").forEach(g => {
+    const key = g.dataset.set;
+    if (key === "len") {
+      g.innerHTML = '<span class="group-label">' + (settings.mode === "time" ? "Secondes" : "Mots") + "</span>" +
+        LENS[settings.mode].map(v => `<button class="opt" data-v="${v}">${v}</button>`).join("");
+    }
+    g.querySelectorAll(".opt").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v == settings[key])));
+  });
+  document.querySelector('[data-set="lang"]').style.opacity = settings.mode === "train" ? 0.4 : 1;
+  $("kbSection").hidden = settings.kb !== "on";
+}
+document.querySelector(".bar").addEventListener("click", (e) => {
+  const b = e.target.closest(".opt"); if (!b) return;
+  const key = b.closest(".group").dataset.set;
+  if (b.hasAttribute("data-toggle")) settings[key] = settings[key] === "on" ? "off" : "on";
+  else settings[key] = key === "len" ? Number(b.dataset.v) : b.dataset.v;
+  if (key === "mode") settings.len = settings.mode === "time" ? 30 : settings.mode === "words" ? 25 : 50;
+  store.set("frappe2.settings", settings);
+  renderBar();
+  if (["sound", "kb"].includes(key)) { focusField(); return; }
+  reset();
+});
+
+/* ---------- test state ---------- */
+let S;
+function testLabel() {
+  const base = settings.mode === "time" ? `${settings.len} s` : settings.mode === "words" ? `${settings.len} mots` : `entraîn. ${settings.len}`;
+  return base + (settings.mode !== "train" ? ` · ${settings.lang}` : "") + (settings.punct === "on" ? " · ponct." : "") + (settings.nums === "on" ? " · chiffres" : "");
+}
+function bestFor(label) { return store.get("frappe2.history", []).filter(h => h.label === label).reduce((m, h) => Math.max(m, h.wpm), 0); }
+
+function wordEl(target) {
+  const d = document.createElement("div"); d.className = "word";
+  for (const ch of target) { const s = document.createElement("span"); s.className = "l"; s.textContent = ch; d.appendChild(s); }
+  return d;
+}
+function appendWords(list) {
+  const frag = document.createDocumentFragment();
+  for (const w of list) { S.targets.push(w); S.typed.push(""); S.wordStart.push(0); const el = wordEl(w); S.els.push(el); frag.appendChild(el); }
+  $("words").appendChild(frag);
+}
+
+function reset() {
+  clearInterval(S && S.timer);
+  S = { targets: [], typed: [], els: [], wordStart: [], idx: 0, started: 0, ended: false, timer: null,
+        keys: 0, okKeys: 0, typedChars: 0, lastKey: 0, missed: {}, keyN: {}, keyErr: {}, bigrams: {},
+        secRaw: [], secErr: [], bursts: [], lastSec: 0, focus: null, pb: 0 };
+  if (settings.mode === "train") S.focus = focusLetters();
+  S.pb = settings.pace === "on" ? bestFor(testLabel()) : 0;
+  $("words").innerHTML = ""; $("words").style.transform = "";
+  appendWords(makeWords(settings.mode === "time" ? 120 : settings.len));
+  $("field").value = "";
+  $("results").hidden = true; $("stage").hidden = false;
+  $("kb").classList.remove("heat"); $("kb").classList.add("fingers"); $("kbCaption").hidden = true;
+  $("kb").querySelectorAll(".rate").forEach(n => n.remove());
+  $("liveMain").textContent = settings.mode === "time" ? settings.len : `0/${settings.len}`;
+  $("liveSub").textContent = "commencez à taper pour lancer le chrono";
+  $("liveFocus").innerHTML = S.focus ? `lettres travaillées : ${S.focus.map(c => `<b>${c}</b>`).join(" ")}` : "";
+  $("paceLegend").hidden = !S.pb; $("paceText").textContent = S.pb ? `curseur orange : votre record, ${S.pb} mpm` : "";
+  $("pace").hidden = true;
+  $("caret").classList.add("blink");
+  paintWord(0); placeCaret(); markNext(); focusField();
+}
+
+function paintWord(i) {
+  const el = S.els[i], t = S.targets[i], v = S.typed[i];
+  el.querySelectorAll(".l.extra").forEach(s => s.remove());
+  el.querySelectorAll(".l").forEach((s, j) => { s.className = "l" + (j < v.length ? (v[j] === t[j] ? " ok" : " ko") : ""); });
+  for (let j = t.length; j < v.length && j < t.length + 12; j++) {
+    const s = document.createElement("span"); s.className = "l extra"; s.textContent = v[j]; el.appendChild(s);
+  }
+}
+let shift = 0;
+function letterX(i, j) {
+  const el = S.els[i]; const spans = el.querySelectorAll(".l");
+  if (j < spans.length) return el.offsetLeft + spans[j].offsetLeft;
+  const last = spans[spans.length - 1];
+  return el.offsetLeft + (last ? last.offsetLeft + last.offsetWidth : 0);
+}
+function placeCaret() {
+  const el = S.els[S.idx]; if (!el) return;
+  const lh = parseFloat(getComputedStyle($("win")).lineHeight);
+  const top = el.offsetTop;
+  shift = top >= lh ? top - lh : 0;
+  $("words").style.transform = `translateY(${-shift}px)`;
+  const c = $("caret"), h = el.offsetHeight * 0.8;
+  c.style.height = h + "px";
+  c.style.left = letterX(S.idx, S.typed[S.idx].length) + "px";
+  c.style.top = (top - shift + (el.offsetHeight - h) / 2) + "px";
+}
+function placePace(elapsed) {
+  const p = $("pace");
+  if (!S.pb) { p.hidden = true; return; }
+  let rem = S.pb * 5 / 60 * elapsed, i = 0;
+  while (i < S.targets.length - 1 && rem >= S.targets[i].length + 1) { rem -= S.targets[i].length + 1; i++; }
+  const el = S.els[i];
+  const y = el.offsetTop - shift;
+  const lh = parseFloat(getComputedStyle($("win")).lineHeight);
+  if (y < -2 || y > lh * 2.5) { p.hidden = true; return; }
+  const h = el.offsetHeight * 0.8;
+  p.hidden = false; p.style.height = h + "px";
+  p.style.left = letterX(i, Math.min(Math.floor(rem), S.targets[i].length)) + "px";
+  p.style.top = (y + (el.offsetHeight - h) / 2) + "px";
+}
+
+/* ---------- metrics (Monkeytype-compatible formulas) ---------- */
+const wpmOf = (chars, sec) => sec > 0 ? (chars / 5) / (sec / 60) : 0;
+function correctChars(partial) {
+  let c = 0;
+  for (let i = 0; i < S.idx; i++) if (S.typed[i] === S.targets[i]) c += S.targets[i].length + 1;
+  if (partial) { const v = S.typed[S.idx] || "", t = S.targets[S.idx] || ""; if (v && t.startsWith(v)) c += v.length; }
+  return c;
+}
+function kogasa(cov) { return 100 * (1 - Math.tanh(cov + cov ** 3 / 3 + cov ** 5 / 5)); }
+
+function start() {
+  S.started = performance.now();
+  $("caret").classList.remove("blink");
+  S.secChars = 0; S.secErrs = 0;
+  S.timer = setInterval(tick, 100);
+}
+function tick() {
+  if (S.ended) return;
+  const el = (performance.now() - S.started) / 1000;
+  const sec = Math.floor(el);
+  while (S.lastSec < sec) { S.lastSec++; S.secRaw.push(wpmOf(S.secChars, 1)); S.secErr.push(S.secErrs); S.secChars = 0; S.secErrs = 0; }
+  const wpm = el > 1 ? Math.round(wpmOf(correctChars(true), el)) : 0;
+  const acc = S.keys ? Math.round(S.okKeys / S.keys * 100) : 100;
+  if (settings.mode === "time") {
+    const left = Math.max(0, settings.len - el);
+    $("liveMain").textContent = Math.ceil(left);
+    $("liveSub").textContent = `${wpm} mpm · ${acc} %`;
+    if (left <= 0) return finish();
+  } else {
+    $("liveMain").textContent = `${S.idx}/${settings.len}`;
+    $("liveSub").textContent = `${wpm} mpm · ${acc} % · ${Math.floor(el)} s`;
+  }
+  placePace(el);
+}
+
+/* ---------- input ---------- */
+function onInput() {
+  if (S.ended) { $("field").value = ""; return; }
+  let v = $("field").value;
+  if (!S.started && v.trim()) start();
+  if (v.includes(" ")) {
+    v = v.split(" ")[0];
+    $("field").value = "";
+    if (!v.length) return;
+    record(S.typed[S.idx], v);
+    S.typed[S.idx] = v;
+    return commitWord();
+  }
+  record(S.typed[S.idx], v);
+  S.typed[S.idx] = v;
+  paintWord(S.idx); placeCaret(); markNext();
+  if (settings.mode !== "time" && S.idx === S.targets.length - 1 && v === S.targets[S.idx]) { endBurst(); S.idx++; finish(); }
+}
+function noteKey(expected, got) {
+  const now = performance.now();
+  const ok = got === expected;
+  S.keys++; S.typedChars++; S.secChars++;
+  if (ok) S.okKeys++; else S.secErrs++;
+  if (expected) {
+    const c = expected.toLowerCase();
+    S.keyN[c] = (S.keyN[c] || 0) + 1;
+    const ks = keyStats[c] || (keyStats[c] = { n: 0, err: 0, ema: TARGET_MS * 1.5 });
+    ks.n++;
+    if (!ok) { S.keyErr[c] = (S.keyErr[c] || 0) + 1; S.missed[c] = (S.missed[c] || 0) + 1; ks.err++; flashMiss(expected); }
+    else if (S.lastKey && now - S.lastKey < 2000) {
+      const dt = now - S.lastKey;
+      ks.ema = ks.ema * 0.9 + dt * 0.1; // Keybr-style running average, correct keys only
+      if (S.prevChar && S.prevOk && /[a-z]/.test(c) && /[a-z]/.test(S.prevChar)) {
+        const bg = S.prevChar + c; const b = S.bigrams[bg] || (S.bigrams[bg] = { n: 0, t: 0 }); b.n++; b.t += dt;
+      }
+    }
+    S.prevChar = c; S.prevOk = ok;
+  }
+  if (!ok) click("error");
+  S.lastKey = now;
+}
+function record(prev, next) {
+  if (next.length <= prev.length) return;
+  const t = S.targets[S.idx];
+  if (!prev.length) S.wordStart[S.idx] = performance.now();
+  for (let j = prev.length; j < next.length; j++) noteKey(t[j], next[j]);
+}
+function endBurst() {
+  const t0 = S.wordStart[S.idx]; if (!t0) return;
+  const dt = (performance.now() - t0) / 1000;
+  if (S.typed[S.idx] === S.targets[S.idx] && dt > 0.05) S.bursts.push(wpmOf(S.targets[S.idx].length + 1, dt));
+}
+function commitWord() {
+  const ok = S.typed[S.idx] === S.targets[S.idx];
+  noteKey(" ", ok ? " " : "\u0000"); // the space counts as a keystroke
+  S.prevChar = null;
+  endBurst();
+  S.els[S.idx].classList.toggle("err", !ok);
+  paintWord(S.idx);
+  S.idx++;
+  if (settings.mode !== "time" && S.idx >= S.targets.length) return finish();
+  if (settings.mode === "time" && S.targets.length - S.idx < 40) appendWords(makeWords(60));
+  paintWord(S.idx); placeCaret(); markNext();
+  if (settings.mode !== "time") $("liveMain").textContent = `${S.idx}/${settings.len}`;
+}
+function insertChar(ch) {
+  const f = $("field");
+  f.value += ch;
+  try { f.setSelectionRange(f.value.length, f.value.length); } catch (e) {}
+  onInput();
+}
+function onKeydown(e) {
+  if (e.key === "Tab" || e.key === "Escape") { e.preventDefault(); reset(); return; }
+  if (e.isComposing || e.keyCode === 229) return;
+  press(e.code, true);
+  if (e.code === "Space") click("space"); else if (e.key !== "Shift") click("key");
+  if (e.key === "Backspace" && $("field").value === "" && S.idx > 0 && !S.ended) {
+    const p = S.idx - 1;
+    if (S.typed[p] !== S.targets[p]) {
+      e.preventDefault();
+      S.idx = p; S.els[p].classList.remove("err");
+      $("field").value = S.typed[p];
+      paintWord(p); placeCaret(); markNext();
+    }
+    return;
+  }
+  if (settings.emu === "on" && QW[e.code] && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    const q = QW[e.code];
+    const caps = e.getModifierState && e.getModifierState("CapsLock");
+    const isLetter = /^Key/.test(e.code);
+    const up = isLetter ? (e.shiftKey !== !!caps) : e.shiftKey;
+    insertChar(up ? q[1] : q[0]);
+  }
+}
+
+/* ---------- results ---------- */
+function finish() {
+  if (S.ended) return;
+  S.ended = true; clearInterval(S.timer); markNext(); $("pace").hidden = true;
+  const elapsed = Math.max(0.001, (performance.now() - S.started) / 1000);
+  const dur = settings.mode === "time" ? settings.len : elapsed;
+  if (S.secChars && elapsed - S.lastSec > 0.3) { S.secRaw.push(wpmOf(S.secChars, elapsed - S.lastSec)); S.secErr.push(S.secErrs); }
+  const wpm = wpmOf(correctChars(settings.mode === "time"), dur);
+  const raw = wpmOf(S.typedChars, dur);
+  const acc = S.keys ? S.okKeys / S.keys * 100 : 0;
+  const series = S.secRaw.length ? S.secRaw : [raw];
+  const mean = series.reduce((a, b) => a + b, 0) / series.length;
+  const sd = Math.sqrt(series.reduce((a, b) => a + (b - mean) ** 2, 0) / series.length);
+  const cons = mean > 0 ? kogasa(sd / mean) : 0;
+
+  let correct = 0, incorrect = 0, extra = 0, missed = 0;
+  const last = Math.min(S.idx + (settings.mode === "time" ? 1 : 0), S.targets.length);
+  for (let i = 0; i < last; i++) {
+    const t = S.targets[i], v = S.typed[i] || "";
+    for (let j = 0; j < Math.max(t.length, v.length); j++) {
+      if (j >= t.length) extra++;
+      else if (j >= v.length) { if (i < S.idx) missed++; }
+      else if (v[j] === t[j]) correct++; else incorrect++;
+    }
+  }
+
+  const label = testLabel();
+  const prevBest = bestFor(label);
+  const valid = S.keys >= 10 && wpm < 350 && acc >= 50;
+  const rec = { date: Date.now(), label, wpm: Math.round(wpm), acc: Math.round(acc), raw: Math.round(raw), cons: Math.round(cons) };
+  if (valid) {
+    const hist = store.get("frappe2.history", []); hist.unshift(rec); store.set("frappe2.history", hist.slice(0, 100));
+    store.set("frappe2.keys", keyStats);
+  } else keyStats = store.get("frappe2.keys", {});
+
+  $("rWpm").textContent = Math.round(wpm);
+  $("rLevel").textContent = LEVELS.filter(l => wpm >= l[0]).pop()[1];
+  $("rAcc").textContent = Math.round(acc) + " %";
+  $("rRaw").textContent = Math.round(raw);
+  $("rCons").textContent = Math.round(cons) + " %";
+  $("rBurst").textContent = S.bursts.length ? Math.round(Math.max(...S.bursts)) : "–";
+  $("rChars").textContent = `${correct}/${incorrect}/${extra}/${missed}`;
+  $("rPb").hidden = !(valid && rec.wpm > prevBest && prevBest > 0);
+
+  const top = Object.entries(S.missed).filter(([k]) => k.trim()).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  $("rKeys").innerHTML = !valid ? "Test trop court pour être enregistré (au moins 10 frappes)." : top.length
+    ? "Touches ratées : " + top.map(([k, n]) => `<span class="chip">${esc(k)} ×${n}</span>`).join("")
+    : "Aucune faute de frappe.";
+  const slow = Object.entries(S.bigrams).filter(([, b]) => b.n >= 2).map(([k, b]) => [k, b.t / b.n]).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  $("rBigrams").innerHTML = slow.length ? "Enchaînements les plus lents : " + slow.map(([k, t]) => `<span class="chip slow">${k} ${Math.round(t)} ms</span>`).join("") : "";
+
+  drawChart(S.secRaw, S.secErr, wpm);
+  showHeat();
+  $("stage").hidden = true; $("results").hidden = false;
+  renderHistory(); renderConf();
+  $("restart").focus();
+}
+
+function showHeat() {
+  const kb = $("kb"); kb.classList.remove("fingers"); kb.classList.add("heat"); $("kbCaption").hidden = false;
+  kb.querySelectorAll(".key[data-c]").forEach(k => {
+    const c = k.dataset.c, n = S.keyN[c] || 0, e = S.keyErr[c] || 0;
+    const r = n ? e / n : 0;
+    k.style.setProperty("--h", Math.min(1, r * 3).toFixed(2));
+    k.querySelector(".rate") && k.querySelector(".rate").remove();
+    if (e) { const s = document.createElement("small"); s.className = "rate"; s.textContent = Math.round(r * 100) + "%"; k.querySelector(".top").appendChild(s); }
+  });
+}
+
+function drawChart(rawS, errS, wpm) {
+  const svg = $("chart"), W = 600, H = 130, pad = 26;
+  // cumulative net-ish speed per second for the main line
+  const net = []; let acc = 0; rawS.forEach((r, i) => { acc += r; net.push(acc / (i + 1)); });
+  const scale = net.length ? wpm / (net[net.length - 1] || 1) : 1;
+  const main = net.map(v => v * Math.min(1, scale));
+  const max = Math.max(20, ...rawS, ...main) * 1.1;
+  const n = Math.max(2, rawS.length);
+  const x = i => pad + (i / (n - 1)) * (W - pad - 8);
+  const y = v => H - 16 - (v / max) * (H - 26);
+  const path = arr => arr.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+  const ticks = [0, Math.round(max / 2), Math.round(max * 0.9)];
+  let s = ticks.map(t => `<line x1="${pad}" x2="${W}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke"/><text x="0" y="${y(t) + 3}">${t}</text>`).join("");
+  s += `<text x="${pad}" y="${H - 2}">1 s</text><text x="${W - 30}" y="${H - 2}">${rawS.length} s</text>`;
+  if (rawS.length > 1) {
+    s += `<path d="${path(main)} L${x(main.length - 1)},${y(0)} L${x(0)},${y(0)} Z" fill="var(--accent-soft)" opacity="0.7"/>`;
+    s += `<path d="${path(rawS)}" fill="none" stroke="var(--faint)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+    s += `<path d="${path(main)}" fill="none" stroke="var(--accent)" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;
+    errS.forEach((e, i) => { if (e) s += `<text x="${x(i) - 3}" y="${y(rawS[i]) - 6}" style="fill:var(--bad);font-weight:700">×</text>`; });
+  }
+  svg.innerHTML = s;
+}
+
+function renderHistory() {
+  let hist = store.get("frappe2.history", []);
+  let example = false;
+  if (!hist.length) {
+    example = true;
+    hist = [{ date: Date.now() - 3600e3, label: "30 s · en", wpm: 52, acc: 95, cons: 71 }, { date: Date.now() - 7200e3, label: "60 s · en", wpm: 48, acc: 93, cons: 68 }];
+  }
+  const fmt = new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  $("hist").innerHTML = hist.slice(0, 10).map(h =>
+    `<tr><td>${fmt.format(h.date)}</td><td>${esc(h.label)}</td><td class="w">${h.wpm}</td><td>${h.acc} %</td><td>${h.cons ?? "–"} %</td></tr>`).join("") +
+    (example ? `<tr><td colspan="5" class="example">Exemples : vos résultats remplaceront ces lignes après votre premier test.</td></tr>` : "");
+}
+function renderConf() {
+  const letters = "abcdefghijklmnopqrstuvwxyz".split("");
+  $("conf").innerHTML = letters.map(c => {
+    const s = keyStats[c];
+    if (!s || s.n < 8) return `<div title="pas encore assez de données">${c}<small>–</small><div class="bar-c"><b style="width:0"></b></div></div>`;
+    const conf = TARGET_MS / s.ema, err = Math.round(s.err / s.n * 100);
+    const col = conf >= 1 && err <= 5 ? "var(--ok)" : conf >= 0.7 ? "var(--pace)" : "var(--bad)";
+    return `<div title="${Math.round(60000 / s.ema / 5)} mpm · ${err} % d'erreurs">${c}<small>${Math.round(60000 / s.ema / 5)} · ${err}%</small><div class="bar-c"><b style="width:${Math.min(100, conf * 100)}%;background:${col}"></b></div></div>`;
+  }).join("");
+}
+
+/* ---------- wiring ---------- */
+function focusField() { try { $("field").focus({ preventScroll: true }); } catch (e) {} }
+$("field").addEventListener("input", onInput);
+$("field").addEventListener("keydown", onKeydown);
+$("field").addEventListener("blur", () => { if (!$("stage").hidden) $("blur").hidden = false; });
+$("field").addEventListener("focus", () => { $("blur").hidden = true; });
+document.addEventListener("keyup", (e) => press(e.code, false));
+window.addEventListener("blur", () => Object.values(keyEls).forEach(k => k.classList.remove("down")));
+$("win").addEventListener("click", focusField);
+$("blur").addEventListener("click", focusField);
+$("restart").addEventListener("click", () => reset());
+document.addEventListener("keydown", (e) => {
+  if (document.activeElement === $("field")) return;
+  if (e.key === "Tab" || e.key === "Escape") { e.preventDefault(); reset(); return; }
+  if (!$("stage").hidden && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.target.closest(".bar")) focusField();
+});
+window.addEventListener("resize", () => S && !S.ended && placeCaret());
+document.fonts && document.fonts.ready.then(() => S && !S.ended && placeCaret());
+
+buildKeyboard(); renderBar(); reset(); renderHistory(); renderConf();
+</script>
