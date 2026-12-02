@@ -193,7 +193,7 @@ const transcriptionSchema = new mongoose.Schema({
 transcriptionSchema.index({ userId: 1, date: -1 });
 const Transcription = mongoose.model('Transcription', transcriptionSchema);
 
-// Audios sauvegardés sans analyse : mode « audio », texte vide.
+// Audio sauvegardé mais pas (encore) analysé : mode « audio », texte vide.
 const MODE_AUDIO_SEUL = 'audio';
 const idValide = (id) => mongoose.isValidObjectId(id);
 
@@ -285,7 +285,6 @@ const limiteAuth = limiteur(15, 10, "Trop de tentatives. Réessayez dans 15 minu
 const limiteTranscription = limiteur(60, 20, "Limite atteinte : 20 analyses par heure.", true);
 const limiteTraduction = limiteur(60, 30, "Limite atteinte : 30 traductions par heure.", true);
 const limitePdf = limiteur(60, 10, "Limite atteinte : 10 envois de PDF par heure.", true);
-const limiteSauvegardeAudio = limiteur(60, 60, "Limite atteinte : 60 audios sauvegardés par heure.", true);
 
 // ==========================================
 // 🔄 APPEL GEMINI AVEC RÉESSAI (EXPONENTIAL BACKOFF)
@@ -666,6 +665,7 @@ const repondreErreurClient = (res, erreur) => res.status(erreur.status).json({ s
 app.post('/transcrire', verifierToken, limiteTranscription, upload.single('audio'), async (req, res, next) => {
     const cheminTemp = req.file?.path;
     const controleur = controleurAnnulation(res);
+    let enregistrement = null;   // créé dès réception : l'audio est gardé même si l'analyse échoue
 
     try {
         if (!req.file) {
@@ -676,70 +676,53 @@ app.post('/transcrire', verifierToken, limiteTranscription, upload.single('audio
         const titre = nettoyerTitre(req.body?.titreSource);
         const mimeType = mimeDeBase(req.file.mimetype);
 
-        const texteFinal = await analyserAvecGemini({
-            chemin: cheminTemp, taille: req.file.size, mimeType, mode, signal: controleur.signal
-        });
-        if (controleur.signal.aborted) return;
-
-        // Quota de stockage : si l'espace est plein, la transcription est gardée mais pas l'audio.
-        let audioFileId = null;
+        // 1. Sauvegarde automatique de l'audio, avant toute analyse (sauf si l'espace est plein).
         let avertissement = null;
         const espacePlein = await verifierEspaceDisponible(req.user.id, req.file.size);
-        if (espacePlein) avertissement = `Transcription enregistrée, mais pas l'audio : ${espacePlein}`;
-        else audioFileId = await stockerAudioDansGridFS(cheminTemp, req.file.filename, mimeType, req.user.id);
+        if (espacePlein) {
+            avertissement = `Transcription enregistrée, mais pas l'audio : ${espacePlein}`;
+        } else {
+            const audioFileId = await stockerAudioDansGridFS(cheminTemp, req.file.filename, mimeType, req.user.id);
+            enregistrement = await Transcription.create({
+                userId: req.user.id, titre, texte: '', mode: MODE_AUDIO_SEUL, audioFileId, audioMime: mimeType
+            });
+        }
+        if (controleur.signal.aborted) return;   // annulé : l'audio reste dans la section « Audios »
 
-        if (controleur.signal.aborted) {
-            await supprimerAudioGridFS(audioFileId);
-            return;
+        // 2. Analyse par Gemini
+        let texteFinal;
+        try {
+            texteFinal = await analyserAvecGemini({
+                chemin: cheminTemp, taille: req.file.size, mimeType, mode, signal: controleur.signal
+            });
+        } catch (erreur) {
+            if (controleur.signal.aborted || !(erreur instanceof ErreurClient)) throw erreur;
+            // L'analyse a échoué mais l'audio est sauvegardé : il pourra être analysé plus tard.
+            return res.status(erreur.status).json({
+                success: false,
+                error: enregistrement ? `${erreur.message} L'audio est sauvegardé : vous pourrez relancer l'analyse depuis la bibliothèque.` : erreur.message,
+                ...(enregistrement ? { audioSauvegarde: formaterTranscription(enregistrement) } : {})
+            });
+        }
+        if (controleur.signal.aborted) return;
+
+        // 3. Le texte complète l'enregistrement
+        if (enregistrement) {
+            enregistrement = await Transcription.findOneAndUpdate(
+                { _id: enregistrement._id, userId: req.user.id }, { texte: texteFinal, mode }, { returnDocument: 'after' }
+            ).lean();
+        }
+        if (!enregistrement) {
+            enregistrement = await Transcription.create({ userId: req.user.id, titre, texte: texteFinal, mode, audioMime: mimeType });
         }
 
-        const sauvegarde = await Transcription.create({
-            userId: req.user.id,
-            titre,
-            texte: texteFinal,
-            mode,
-            audioFileId,
-            audioMime: mimeType
-        });
-
         res.json({
-            success: true, texte: texteFinal, id: sauvegarde._id, titre, mode, date: sauvegarde.date,
-            aAudio: Boolean(audioFileId),
+            success: true, ...formaterTranscription(enregistrement),
             ...(avertissement ? { avertissement } : {})
         });
     } catch (error) {
         if (controleur.signal.aborted) return;
         if (error instanceof ErreurClient) return repondreErreurClient(res, error);
-        next(error);
-    } finally {
-        supprimerFichierTemporaire(cheminTemp);
-    }
-});
-
-// 💾 Sauvegarde de l'audio seul, sans analyse (il pourra être analysé plus tard)
-app.post('/audios', verifierToken, limiteSauvegardeAudio, upload.single('audio'), async (req, res, next) => {
-    const cheminTemp = req.file?.path;
-    const controleur = controleurAnnulation(res);
-    try {
-        if (!req.file) return res.status(400).json({ success: false, error: "Aucun fichier audio reçu." });
-
-        const espacePlein = await verifierEspaceDisponible(req.user.id, req.file.size);
-        if (espacePlein) return res.status(507).json({ success: false, error: `Audio non sauvegardé : ${espacePlein}` });
-
-        const titre = nettoyerTitre(req.body?.titreSource);
-        const mimeType = mimeDeBase(req.file.mimetype);
-        const audioFileId = await stockerAudioDansGridFS(cheminTemp, req.file.filename, mimeType, req.user.id);
-        if (controleur.signal.aborted) {
-            await supprimerAudioGridFS(audioFileId);
-            return;
-        }
-
-        const sauvegarde = await Transcription.create({
-            userId: req.user.id, titre, texte: '', mode: MODE_AUDIO_SEUL, audioFileId, audioMime: mimeType
-        });
-        res.json({ success: true, ...formaterTranscription(sauvegarde) });
-    } catch (error) {
-        if (controleur.signal.aborted) return;
         next(error);
     } finally {
         supprimerFichierTemporaire(cheminTemp);

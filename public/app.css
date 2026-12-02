@@ -281,8 +281,6 @@ a.btn { text-decoration: none; }
 }
 .pastille:hover { border-color: var(--bord-2); color: var(--texte); }
 .pastille[aria-pressed="true"] { border-color: transparent; background: var(--degrade); color: var(--encre); font-weight: 700; }
-.pastille-audio { border-style: dashed; }
-.pastille-audio[aria-pressed="true"] { background: var(--texte); }
 
 .statut { margin: 0; font-size: 13px; color: var(--discret); }
 .statut:empty { display: none; }
