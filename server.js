@@ -193,6 +193,10 @@ const transcriptionSchema = new mongoose.Schema({
 transcriptionSchema.index({ userId: 1, date: -1 });
 const Transcription = mongoose.model('Transcription', transcriptionSchema);
 
+// Audios sauvegardés sans analyse : mode « audio », texte vide.
+const MODE_AUDIO_SEUL = 'audio';
+const idValide = (id) => mongoose.isValidObjectId(id);
+
 const bucketAudio = () => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'audios' });
 
 function stockerAudioDansGridFS(cheminFichier, nomFichier, mimeType, userId) {
@@ -281,6 +285,7 @@ const limiteAuth = limiteur(15, 10, "Trop de tentatives. Réessayez dans 15 minu
 const limiteTranscription = limiteur(60, 20, "Limite atteinte : 20 analyses par heure.", true);
 const limiteTraduction = limiteur(60, 30, "Limite atteinte : 30 traductions par heure.", true);
 const limitePdf = limiteur(60, 10, "Limite atteinte : 10 envois de PDF par heure.", true);
+const limiteSauvegardeAudio = limiteur(60, 60, "Limite atteinte : 60 audios sauvegardés par heure.", true);
 
 // ==========================================
 // 🔄 APPEL GEMINI AVEC RÉESSAI (EXPONENTIAL BACKOFF)
@@ -601,62 +606,87 @@ app.get('/api/moi', verifierToken, async (req, res, next) => {
 // ==========================================
 // 🎙️ TRANSCRIPTION
 // ==========================================
-app.post('/transcrire', verifierToken, limiteTranscription, upload.single('audio'), async (req, res, next) => {
-    const cheminTemp = req.file?.path;
-    let fichierGemini = null;
-    let annulerQuota = null;   // rend l'analyse au plafond du jour si elle échoue
+/** Erreur renvoyée telle quelle au client (statut HTTP + message). */
+class ErreurClient extends Error {
+    constructor(status, message) { super(message); this.status = status; }
+}
 
-    // Si le client annule (ou perd la connexion), on arrête l'appel à Gemini
-    // et on n'enregistre rien.
+/** Contrôleur qui s'interrompt si le client annule (ou perd la connexion). */
+function controleurAnnulation(res) {
     const controleur = new AbortController();
     res.on('close', () => { if (!res.writableEnded) controleur.abort(new Error('Requête annulée par le client')); });
+    return controleur;
+}
+
+/**
+ * Analyse un fichier audio du disque avec Gemini et renvoie le texte produit.
+ * Réserve une analyse du plafond journalier (rendue en cas d'échec).
+ */
+async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal }) {
+    const annulerQuota = await reserverQuota('analyses');
+    if (!annulerQuota) throw new ErreurClient(429, "Le site a atteint sa limite quotidienne d'analyses. Réessayez demain.");
+
+    let fichierGemini = null;
+    try {
+        let partieAudio;
+        if (taille > SEUIL_INLINE) {
+            fichierGemini = await televerserVersGemini(chemin, mimeType, signal);
+            partieAudio = createPartFromUri(fichierGemini.uri, fichierGemini.mimeType || mimeType);
+        } else {
+            const audioBase64 = (await fs.promises.readFile(chemin)).toString('base64');
+            partieAudio = { inlineData: { mimeType, data: audioBase64 } };
+        }
+        const response = await appelerGeminiAvecReessai([partieAudio, { text: MODES[mode] }], { signal });
+        return response?.text || "Aucune transcription générée.";
+    } catch (erreur) {
+        await annulerQuota();
+        if (signal?.aborted) throw erreur;
+        console.error("Erreur Gemini :", erreur);
+        throw new ErreurClient(502, messageErreurGemini(erreur));
+    } finally {
+        if (fichierGemini?.name) ai.files.delete({ name: fichierGemini.name }).catch(() => {});
+    }
+}
+
+/** Message d'erreur si l'audio ne rentre pas dans l'espace de l'utilisateur ou du site, sinon null. */
+async function verifierEspaceDisponible(userId, taille) {
+    const [utiliseParMoi, utiliseTotal] = await Promise.all([espaceUtilise(userId), espaceUtilise()]);
+    if (utiliseParMoi + taille > STOCKAGE_MAX_UTILISATEUR) {
+        return `votre espace est plein (${formaterTaille(utiliseParMoi)} sur ${formaterTaille(STOCKAGE_MAX_UTILISATEUR)}). Supprimez d'anciens enregistrements pour libérer de la place.`;
+    }
+    if (utiliseTotal + taille > STOCKAGE_MAX_TOTAL) {
+        console.warn(`⚠️ Stockage total des audios presque plein : ${formaterTaille(utiliseTotal)} sur ${formaterTaille(STOCKAGE_MAX_TOTAL)}.`);
+        return "l'espace de stockage du site est plein.";
+    }
+    return null;
+}
+
+const repondreErreurClient = (res, erreur) => res.status(erreur.status).json({ success: false, error: erreur.message });
+
+app.post('/transcrire', verifierToken, limiteTranscription, upload.single('audio'), async (req, res, next) => {
+    const cheminTemp = req.file?.path;
+    const controleur = controleurAnnulation(res);
 
     try {
         if (!req.file) {
             return res.status(400).json({ success: false, error: "Aucun fichier audio reçu." });
         }
 
-        annulerQuota = await reserverQuota('analyses');
-        if (!annulerQuota) return plafondAtteint(res, "d'analyses");
-
         const mode = Object.hasOwn(MODES, req.body?.mode) ? req.body.mode : 'resume';
         const titre = nettoyerTitre(req.body?.titreSource);
         const mimeType = mimeDeBase(req.file.mimetype);
 
-        let partieAudio;
-        if (req.file.size > SEUIL_INLINE) {
-            fichierGemini = await televerserVersGemini(cheminTemp, mimeType, controleur.signal);
-            partieAudio = createPartFromUri(fichierGemini.uri, fichierGemini.mimeType || mimeType);
-        } else {
-            const audioBase64 = (await fs.promises.readFile(cheminTemp)).toString('base64');
-            partieAudio = { inlineData: { mimeType, data: audioBase64 } };
-        }
-
-        let response;
-        try {
-            response = await appelerGeminiAvecReessai([partieAudio, { text: MODES[mode] }], { signal: controleur.signal });
-        } catch (erreur) {
-            await annulerQuota();
-            if (controleur.signal.aborted) return;
-            console.error("Erreur Gemini :", erreur);
-            return res.status(502).json({ success: false, error: messageErreurGemini(erreur) });
-        }
+        const texteFinal = await analyserAvecGemini({
+            chemin: cheminTemp, taille: req.file.size, mimeType, mode, signal: controleur.signal
+        });
         if (controleur.signal.aborted) return;
-
-        const texteFinal = response?.text || "Aucune transcription générée.";
 
         // Quota de stockage : si l'espace est plein, la transcription est gardée mais pas l'audio.
         let audioFileId = null;
         let avertissement = null;
-        const [utiliseParMoi, utiliseTotal] = await Promise.all([espaceUtilise(req.user.id), espaceUtilise()]);
-        if (utiliseParMoi + req.file.size > STOCKAGE_MAX_UTILISATEUR) {
-            avertissement = `Transcription enregistrée, mais pas l'audio : votre espace est plein (${formaterTaille(utiliseParMoi)} sur ${formaterTaille(STOCKAGE_MAX_UTILISATEUR)}). Supprimez d'anciens enregistrements pour libérer de la place.`;
-        } else if (utiliseTotal + req.file.size > STOCKAGE_MAX_TOTAL) {
-            avertissement = "Transcription enregistrée, mais pas l'audio : l'espace de stockage du site est plein.";
-            console.warn(`⚠️ Stockage total des audios presque plein : ${formaterTaille(utiliseTotal)} sur ${formaterTaille(STOCKAGE_MAX_TOTAL)}.`);
-        } else {
-            audioFileId = await stockerAudioDansGridFS(cheminTemp, req.file.filename, mimeType, req.user.id);
-        }
+        const espacePlein = await verifierEspaceDisponible(req.user.id, req.file.size);
+        if (espacePlein) avertissement = `Transcription enregistrée, mais pas l'audio : ${espacePlein}`;
+        else audioFileId = await stockerAudioDansGridFS(cheminTemp, req.file.filename, mimeType, req.user.id);
 
         if (controleur.signal.aborted) {
             await supprimerAudioGridFS(audioFileId);
@@ -678,12 +708,85 @@ app.post('/transcrire', verifierToken, limiteTranscription, upload.single('audio
             ...(avertissement ? { avertissement } : {})
         });
     } catch (error) {
-        if (annulerQuota && !res.headersSent) await annulerQuota();
+        if (controleur.signal.aborted) return;
+        if (error instanceof ErreurClient) return repondreErreurClient(res, error);
+        next(error);
+    } finally {
+        supprimerFichierTemporaire(cheminTemp);
+    }
+});
+
+// 💾 Sauvegarde de l'audio seul, sans analyse (il pourra être analysé plus tard)
+app.post('/audios', verifierToken, limiteSauvegardeAudio, upload.single('audio'), async (req, res, next) => {
+    const cheminTemp = req.file?.path;
+    const controleur = controleurAnnulation(res);
+    try {
+        if (!req.file) return res.status(400).json({ success: false, error: "Aucun fichier audio reçu." });
+
+        const espacePlein = await verifierEspaceDisponible(req.user.id, req.file.size);
+        if (espacePlein) return res.status(507).json({ success: false, error: `Audio non sauvegardé : ${espacePlein}` });
+
+        const titre = nettoyerTitre(req.body?.titreSource);
+        const mimeType = mimeDeBase(req.file.mimetype);
+        const audioFileId = await stockerAudioDansGridFS(cheminTemp, req.file.filename, mimeType, req.user.id);
+        if (controleur.signal.aborted) {
+            await supprimerAudioGridFS(audioFileId);
+            return;
+        }
+
+        const sauvegarde = await Transcription.create({
+            userId: req.user.id, titre, texte: '', mode: MODE_AUDIO_SEUL, audioFileId, audioMime: mimeType
+        });
+        res.json({ success: true, ...formaterTranscription(sauvegarde) });
+    } catch (error) {
         if (controleur.signal.aborted) return;
         next(error);
     } finally {
         supprimerFichierTemporaire(cheminTemp);
-        if (fichierGemini?.name) ai.files.delete({ name: fichierGemini.name }).catch(() => {});
+    }
+});
+
+// 🧠 Analyse d'un audio déjà sauvegardé
+app.post('/historique/:id/analyser', verifierToken, limiteTranscription, async (req, res, next) => {
+    const controleur = controleurAnnulation(res);
+    let cheminTemp = null;
+    try {
+        if (!idValide(req.params.id)) return res.status(400).json({ success: false, error: "Identifiant invalide." });
+        const mode = Object.hasOwn(MODES, req.body?.mode) ? req.body.mode : 'resume';
+
+        const t = await Transcription.findOne({ _id: req.params.id, userId: req.user.id }).lean();
+        if (!t) return res.status(404).json({ success: false, error: "Enregistrement introuvable." });
+        if (!t.audioFileId) return res.status(404).json({ success: false, error: "Le fichier audio n'est plus disponible." });
+
+        // Gemini lit un fichier : on recopie l'audio de la base vers un fichier temporaire.
+        const mimeType = t.audioMime || 'audio/webm';
+        cheminTemp = path.join(uploadDir, `analyse-${Date.now()}-${crypto.randomBytes(8).toString('hex')}${extensionPourMime(mimeType)}`);
+        await new Promise((resolve, reject) => {
+            bucketAudio().openDownloadStream(t.audioFileId)
+                .on('error', reject)
+                .pipe(fs.createWriteStream(cheminTemp))
+                .on('error', reject)
+                .on('finish', resolve);
+        });
+        const { size } = await fs.promises.stat(cheminTemp);
+
+        const texte = await analyserAvecGemini({ chemin: cheminTemp, taille: size, mimeType, mode, signal: controleur.signal });
+        if (controleur.signal.aborted) return;
+
+        const resultat = await Transcription.findOneAndUpdate(
+            { _id: t._id, userId: req.user.id }, { texte, mode }, { returnDocument: 'after' }
+        ).lean();
+        if (!resultat) return res.status(404).json({ success: false, error: "Enregistrement supprimé pendant l'analyse." });
+        res.json({ success: true, ...formaterTranscription(resultat) });
+    } catch (error) {
+        if (controleur.signal.aborted) return;
+        if (error instanceof ErreurClient) return repondreErreurClient(res, error);
+        if (error?.code === 'ENOENT' || /FileNotFound/i.test(error?.name || '')) {
+            return res.status(404).json({ success: false, error: "Le fichier audio n'est plus disponible." });
+        }
+        next(error);
+    } finally {
+        supprimerFichierTemporaire(cheminTemp);
     }
 });
 
@@ -691,7 +794,6 @@ app.post('/transcrire', verifierToken, limiteTranscription, upload.single('audio
 // 📜 HISTORIQUE
 // ==========================================
 const TAILLE_PAGE = 30;
-const idValide = (id) => mongoose.isValidObjectId(id);
 
 function formaterTranscription(t) {
     return {
@@ -735,8 +837,9 @@ app.patch('/historique/:id', verifierToken, async (req, res, next) => {
         const maj = { texte: req.body.texte };
         if (req.body?.titre !== undefined) maj.titre = nettoyerTitre(req.body.titre);
 
+        // Un audio seul n'a pas de texte à modifier : il faut d'abord l'analyser.
         const resultat = await Transcription.findOneAndUpdate(
-            { _id: req.params.id, userId: req.user.id }, maj, { returnDocument: 'after' }
+            { _id: req.params.id, userId: req.user.id, mode: { $ne: MODE_AUDIO_SEUL } }, maj, { returnDocument: 'after' }
         ).lean();
         if (!resultat) return res.status(404).json({ success: false, error: "Transcription introuvable." });
 

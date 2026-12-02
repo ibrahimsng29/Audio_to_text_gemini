@@ -103,7 +103,10 @@
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
                     <input type="search" id="inputRechercheMobile" placeholder="Rechercher dans vos enregistrements" aria-label="Rechercher dans vos enregistrements">
                 </label>
-                <h3 class="surtitre">Tous vos enregistrements</h3>
+                <div id="filtresBibliotheque" class="onglets" role="group" aria-label="Type d'enregistrement">
+                    <button type="button" class="onglet" data-filtre="documents" aria-pressed="true">Documents <span class="onglet-compte"></span></button>
+                    <button type="button" class="onglet" data-filtre="audios" aria-pressed="false">Audios seuls <span class="onglet-compte"></span></button>
+                </div>
                 <div id="listeHistorique" class="historique">
                     <p id="aucunHistorique" class="historique-vide">Aucun enregistrement pour l'instant</p>
                 </div>
@@ -134,6 +137,7 @@
                         <button type="button" class="pastille" data-mode="bullet" aria-pressed="false">Puces</button>
                         <button type="button" class="pastille" data-mode="todo" aria-pressed="false">Tâches</button>
                         <button type="button" class="pastille" data-mode="brut" aria-pressed="false">Transcription brute</button>
+                        <button type="button" class="pastille pastille-audio" data-mode="audio" aria-pressed="false" title="Garde l'audio sans l'analyser : vous pourrez l'analyser plus tard depuis la bibliothèque">Audio seul</button>
                     </div>
                     <p id="statut" class="statut" role="status" aria-live="polite"></p>
 
@@ -143,7 +147,7 @@
                         <ol class="etapes">
                             <li data-etape="1"><span class="etape-point" aria-hidden="true"></span>Envoi <span class="etape-etat" id="etapeEnvoi"></span></li>
                             <li data-etape="2"><span class="etape-point" aria-hidden="true"></span>Réception</li>
-                            <li data-etape="3"><span class="etape-point" aria-hidden="true"></span>Analyse Gemini</li>
+                            <li data-etape="3"><span class="etape-point" aria-hidden="true"></span><span id="etapeTraitement">Analyse Gemini</span></li>
                             <li data-etape="4"><span class="etape-point" aria-hidden="true"></span>Prêt</li>
                         </ol>
                         <button id="btnAnnuler" class="btn btn-secondaire btn-petit" hidden>Annuler</button>
@@ -161,7 +165,6 @@
                         </div>
                         <div id="actionsContainer" class="document-actions" hidden>
                             <button id="btnCopier" class="btn btn-secondaire btn-petit">Copier</button>
-                            <button id="btnSauvegarder" class="btn btn-secondaire btn-petit">Enregistrer</button>
                             <div id="traductionContainer" class="groupe-traduction">
                                 <select id="selectLangue" class="select select-petit" aria-label="Langue de traduction">
                                     <option value="Anglais">Anglais</option>
@@ -196,11 +199,28 @@
 
                     <div id="lecteurContainer" class="lecteur" hidden>
                         <audio id="lecteurAudio" controls preload="metadata"></audio>
+                        <a id="lienTelechargerAudio" class="lien lien-telecharger" download>Télécharger l'audio</a>
+                    </div>
+
+                    <div id="panneauAnalyse" class="panneau-analyse" hidden>
+                        <p class="panneau-analyse-texte">Cet audio est sauvegardé sans analyse. Choisissez un format pour le transformer en document.</p>
+                        <div class="panneau-analyse-actions">
+                            <select id="selectModeAnalyse" class="select select-petit" aria-label="Format de l'analyse">
+                                <option value="resume">Résumé</option>
+                                <option value="cours">Cours + quiz</option>
+                                <option value="reunion">Réunion</option>
+                                <option value="bullet">Puces</option>
+                                <option value="todo">Tâches</option>
+                                <option value="brut">Transcription brute</option>
+                            </select>
+                            <button id="btnAnalyserAudio" class="btn btn-primaire btn-petit">Analyser</button>
+                        </div>
                     </div>
 
                     <div class="document-corps">
                         <div class="document-bandeau">
-                            <p id="modeEditionBadge" class="aide-edition" hidden>Cliquez dans le texte pour le corriger, puis « Enregistrer ».</p>
+                            <p id="modeEditionBadge" class="aide-edition" hidden>Cliquez dans le texte pour le corriger : vos modifications sont enregistrées automatiquement.</p>
+                            <span id="etatSauvegarde" class="etat-sauvegarde" role="status" aria-live="polite"></span>
                             <span id="statutTraduction" class="statut-traduction" role="status" aria-live="polite"></span>
                             <button id="btnTexteOriginal" class="lien" hidden>Revenir au texte original</button>
                         </div>
