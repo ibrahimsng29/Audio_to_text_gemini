@@ -363,6 +363,31 @@ function chargerAudioDansLecteur(blob, nomFichier = 'enregistrement') {
     $('lecteurContainer').hidden = false;
 }
 
+/**
+ * Les enregistrements WebM faits dans le navigateur n'indiquent pas leur durée : le lecteur
+ * affiche alors une durée infinie et sa barre se cale à la fin. On force le navigateur à
+ * parcourir le fichier (lecture placée très loin), ce qui lui donne la vraie durée, puis on revient au début.
+ */
+function corrigerDureeAudio() {
+    if (Number.isFinite(lecteurAudio.duration)) return;
+    const src = lecteurAudio.src;
+    lecteurAudio.classList.add('calcul-duree');
+    const terminer = () => {
+        lecteurAudio.removeEventListener('durationchange', verifier);
+        lecteurAudio.removeEventListener('timeupdate', verifier);
+        lecteurAudio.classList.remove('calcul-duree');
+    };
+    const verifier = () => {
+        if (lecteurAudio.src !== src) return terminer();   // un autre audio a été chargé entre-temps
+        if (!Number.isFinite(lecteurAudio.duration)) return;
+        terminer();
+        lecteurAudio.currentTime = 0;
+    };
+    lecteurAudio.addEventListener('durationchange', verifier);
+    lecteurAudio.addEventListener('timeupdate', verifier);
+    lecteurAudio.currentTime = Number.MAX_SAFE_INTEGER;
+}
+
 /** Nom de fichier propre pour le téléchargement : « Réunion du 12-03.webm ». */
 function nomFichierAudio(titre, mime) {
     const base = String(titre).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\.[a-z0-9]{2,4}$/i, '').trim() || 'enregistrement';
@@ -1175,6 +1200,7 @@ function brancherEvenements() {
     // Document
     $('btnCopier').addEventListener('click', copier);
     resDiv.addEventListener('input', planifierSauvegarde);
+    lecteurAudio.addEventListener('loadedmetadata', corrigerDureeAudio);
     $('btnAnalyserAudio').addEventListener('click', analyserAudioSauvegarde);
     // Onglet fermé ou mis en arrière-plan : on envoie la sauvegarde en attente
     window.addEventListener('pagehide', () => sauvegarderMaintenant({ fermeture: true }));
