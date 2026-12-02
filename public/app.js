@@ -33,7 +33,7 @@ const MODE_AUDIO_SEUL = 'audio';
 const LIBELLES_MODES = {
     resume: "Résumé", cours: "Cours", reunion: "Réunion",
     bullet: "Puces", todo: "Tâches", brut: "Transcription brute",
-    [MODE_AUDIO_SEUL]: "Audio seul"
+    [MODE_AUDIO_SEUL]: "Non analysé"
 };
 const estAudioSeul = (item) => item.mode === MODE_AUDIO_SEUL;
 
@@ -434,7 +434,7 @@ function afficherDocument(item) {
     $('panneauPdf').hidden = true;
     $('btnOuvrirPdf').setAttribute('aria-expanded', 'false');
     $('panneauAnalyse').hidden = !audioSeul || !item.aAudio;
-    if (audioSeul && LIBELLES_MODES[modeChoisi] && modeChoisi !== MODE_AUDIO_SEUL) $('selectModeAnalyse').value = modeChoisi;
+    if (audioSeul) $('selectModeAnalyse').value = modeChoisi;
     $('btnAnalyserAudio').disabled = Boolean(requeteEnCours);
     $('modeEditionBadge').hidden = audioSeul;
     $('btnTexteOriginal').hidden = true;
@@ -583,14 +583,22 @@ function verrouillerEnvoi(verrouiller) {
 function annulerAnalyse() {
     const reanalyse = Boolean(requeteEnCours?.reanalyse);
     if (requeteEnCours) {
-        requeteEnCours.abort();   // le serveur détecte la coupure et n'enregistre rien
+        requeteEnCours.abort();   // le serveur détecte la coupure et arrête l'analyse
         requeteEnCours = null;
     }
     verrouillerEnvoi(false);
     annulerPipeline();
-    definirStatut(statut, "Analyse annulée.", 'alerte');
     // Analyse d'un audio déjà sauvegardé : l'audio reste dans la bibliothèque.
-    if (!reanalyse) messageDocument("Aucun document ouvert", "Analyse annulée. Rien n'a été enregistré.");
+    if (reanalyse) return definirStatut(statut, "Analyse annulée.", 'alerte');
+    if (televersementTermine) {
+        // L'audio a été reçu, donc déjà sauvegardé par le serveur : on recharge la bibliothèque pour l'afficher.
+        definirStatut(statut, "Analyse annulée. L'audio est conservé dans « Audios ».", 'alerte');
+        messageDocument("Aucun document ouvert", "Analyse annulée. L'audio est conservé dans la bibliothèque, onglet « Audios ».");
+        setTimeout(() => { if (token()) chargerHistoriqueDepuisBDD(); }, 1500);
+    } else {
+        definirStatut(statut, "Envoi annulé.", 'alerte');
+        messageDocument("Aucun document ouvert", "Envoi annulé avant la fin : rien n'a été enregistré.");
+    }
 }
 
 // =========================================================
@@ -625,7 +633,7 @@ function reinitialiserBoutonEnregistrer() {
     btn.setAttribute('aria-pressed', 'false');
 }
 
-const libelleArret = () => modeChoisi === MODE_AUDIO_SEUL ? "Arrêter et sauvegarder" : "Arrêter et analyser";
+const libelleArret = () => "Arrêter et analyser";
 
 function dureeEcoulee() {
     const s = Math.floor((Date.now() - debutEnregistrement) / 1000);
@@ -706,32 +714,36 @@ function traiterFichier(fichier) {
 // =========================================================
 function envoyerAuServeur(audioBlob, nomFichier, titre) {
     if (requeteEnCours) return;   // une analyse à la fois
-    const audioSeul = modeChoisi === MODE_AUDIO_SEUL;
-
     definirStatut(statut, "Envoi de l'audio…");
-    messageDocument(titre, audioSeul ? "Sauvegarde de l'audio en cours…" : "Analyse en cours… le résultat s'affichera ici.");
+    messageDocument(titre, "Analyse en cours… le résultat s'affichera ici.");
     chargerAudioDansLecteur(audioBlob, titre);
     verrouillerEnvoi(true);
     definirSidebar(false);
 
     const formData = new FormData();
-    if (!audioSeul) formData.append('mode', modeChoisi);
+    formData.append('mode', modeChoisi);
     formData.append('titreSource', titre);
     formData.append('audio', audioBlob, nomFichier);   // en dernier : les champs texte arrivent avant le fichier
 
     televersementTermine = false;
-    demarrerPipeline(audioSeul ? "Sauvegarde" : "Analyse Gemini");
+    demarrerPipeline();
 
     const xhr = new XMLHttpRequest();
     requeteEnCours = xhr;
-    xhr.open('POST', audioSeul ? '/audios' : '/transcrire');
+    xhr.open('POST', '/transcrire');
     xhr.setRequestHeader('Authorization', `Bearer ${token()}`);
 
     xhr.upload.onprogress = (e) => {
         if (!e.lengthComputable) return;
         const pourcent = Math.round((e.loaded / e.total) * 100);
         actualiserUploadProgress(pourcent);
-        definirStatut(statut, pourcent < 100 ? `Envoi de l'audio (${pourcent} %)…` : (audioSeul ? "Sauvegarde…" : "Analyse par Gemini…"));
+        definirStatut(statut, pourcent < 100 ? `Envoi de l'audio (${pourcent} %)…` : "Audio sauvegardé. Analyse par Gemini…");
+    };
+
+    // Fin de l'envoi : l'audio est reçu (et donc sauvegardé), même sans événement de progression à 100 %
+    xhr.upload.onload = () => {
+        actualiserUploadProgress(100);
+        if (requeteEnCours === xhr) definirStatut(statut, "Audio sauvegardé. Analyse par Gemini…");
     };
 
     const terminer = () => {
@@ -754,7 +766,7 @@ function envoyerAuServeur(audioBlob, nomFichier, titre) {
         if (data.success) {
             finaliserPipelineSucces();
             if (data.avertissement) definirStatut(statut, data.avertissement, 'alerte');
-            else definirStatut(statut, audioSeul ? "Audio sauvegardé dans « Audios seuls »." : "Analyse terminée.", 'succes');
+            else definirStatut(statut, "Analyse terminée. L'audio est sauvegardé dans « Audios ».", 'succes');
             const nouvelItem = versItemHistorique(data);
             historiqueTranscriptions.unshift(nouvelItem);
             afficherDocument(nouvelItem);
@@ -762,10 +774,18 @@ function envoyerAuServeur(audioBlob, nomFichier, titre) {
             actualiserStockage();
         } else {
             erreurPipeline();
-            const erreur = data.error || (audioSeul ? "La sauvegarde a échoué." : "Erreur de transcription.");
+            const erreur = data.error || "Erreur de transcription.";
             definirStatut(statut, erreur, 'erreur');
-            messageDocument(audioSeul ? "La sauvegarde a échoué" : "L'analyse a échoué", erreur);
-            viderLecteurAudio();
+            if (data.audioSauvegarde) {
+                // L'analyse a échoué mais l'audio est gardé : on l'affiche, prêt à être analysé de nouveau.
+                const item = versItemHistorique(data.audioSauvegarde);
+                historiqueTranscriptions.unshift(item);
+                afficherDocument(item);
+                actualiserStockage();
+            } else {
+                messageDocument("L'analyse a échoué", erreur);
+                viderLecteurAudio();
+            }
         }
     };
 
@@ -773,7 +793,8 @@ function envoyerAuServeur(audioBlob, nomFichier, titre) {
         terminer();
         erreurPipeline();
         definirStatut(statut, "Erreur réseau : impossible de joindre le serveur.", 'erreur');
-        messageDocument(audioSeul ? "La sauvegarde a échoué" : "L'analyse a échoué", "Erreur de connexion au serveur.");
+        messageDocument("L'analyse a échoué", "Erreur de connexion au serveur.");
+        if (televersementTermine) setTimeout(() => { if (token()) chargerHistoriqueDepuisBDD(); }, 1500);
     };
 
     xhr.onabort = () => {
@@ -784,7 +805,7 @@ function envoyerAuServeur(audioBlob, nomFichier, titre) {
     xhr.send(formData);
 }
 
-/** Analyse un audio déjà sauvegardé (section « Audios seuls »). */
+/** Analyse un audio sauvegardé mais pas encore analysé (onglet « Audios »). */
 async function analyserAudioSauvegarde() {
     const item = historiqueTranscriptions.find(i => i.id === idActuel);
     if (!item || !estAudioSeul(item) || requeteEnCours) return;
@@ -978,7 +999,7 @@ function iconeCorbeille() {
 }
 
 async function supprimerTranscription(item) {
-    if (!confirm(`Supprimer « ${item.titre} »${estAudioSeul(item) ? '' : ' et son audio'} ? Cette action est définitive.`)) return;
+    if (!confirm(`Supprimer « ${item.titre} »${item.aAudio && !estAudioSeul(item) ? ' et son audio' : ''} ? Cette action est définitive.`)) return;
     try {
         const data = await appelApi(`/historique/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
         if (!data.success) return alert(data.error || "Suppression impossible.");
@@ -1005,12 +1026,14 @@ function mettreAJourAffichageHistorique() {
     const vide = aucunHistorique;
     const voirAudios = filtreBibliotheque === 'audios';
     const correspond = (item) => item.titre.toLowerCase().includes(terme) || item.texte.toLowerCase().includes(terme);
-    const filtres = historiqueTranscriptions.filter(item => estAudioSeul(item) === voirAudios && correspond(item));
+    // Documents : tout ce qui a un texte. Audios : tous les audios sauvegardés, analysés ou non.
+    const estDocument = (item) => !estAudioSeul(item);
+    const garder = voirAudios ? (item) => item.aAudio : estDocument;
+    const filtres = historiqueTranscriptions.filter(item => garder(item) && correspond(item));
 
-    const nbAudios = historiqueTranscriptions.filter(estAudioSeul).length;
     const compte = (n) => (n > 0 ? String(n) + (historiqueEncorePlus ? '+' : '') : '');
-    document.querySelector('.onglet[data-filtre="documents"] .onglet-compte').textContent = compte(historiqueTranscriptions.length - nbAudios);
-    document.querySelector('.onglet[data-filtre="audios"] .onglet-compte').textContent = compte(nbAudios);
+    document.querySelector('.onglet[data-filtre="documents"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(estDocument).length);
+    document.querySelector('.onglet[data-filtre="audios"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(i => i.aAudio).length);
 
     afficherRecents();
     liste.replaceChildren();
@@ -1018,7 +1041,7 @@ function mettreAJourAffichageHistorique() {
 
     if (filtres.length === 0) {
         vide.textContent = terme ? "Aucun résultat"
-            : voirAudios ? "Aucun audio seul. Choisissez « Audio seul » avant d'enregistrer pour garder un audio sans l'analyser."
+            : voirAudios ? "Aucun audio pour l'instant. Chaque enregistrement est sauvegardé ici automatiquement."
             : "Aucun document pour l'instant";
         liste.appendChild(vide);
         return;
@@ -1055,7 +1078,7 @@ function afficherRecents() {
     derniers.forEach(item => {
         const b = element('button', 'recent' + (item.id === idActuel ? ' actif' : ''));
         b.type = 'button';
-        const meta = (estAudioSeul(item) ? "Audio seul · " : '') + formaterDate(item.date);
+        const meta = (estAudioSeul(item) ? "Non analysé · " : '') + formaterDate(item.date);
         b.append(element('span', 'recent-titre', item.titre), element('span', 'recent-meta', meta));
         b.addEventListener('click', () => ouvrirDepuisHistorique(item));
         zone.appendChild(b);
@@ -1080,7 +1103,7 @@ function choisirFiltreBibliotheque(filtre) {
 // CHOIX DU FORMAT
 // =========================================================
 function choisirMode(mode) {
-    if (!LIBELLES_MODES[mode]) return;
+    if (!LIBELLES_MODES[mode] || mode === MODE_AUDIO_SEUL) mode = 'resume';
     modeChoisi = mode;
     document.querySelectorAll('#choixMode .pastille').forEach(p => {
         p.setAttribute('aria-pressed', String(p.dataset.mode === mode));

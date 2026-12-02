@@ -105,7 +105,7 @@
                 </label>
                 <div id="filtresBibliotheque" class="onglets" role="group" aria-label="Type d'enregistrement">
                     <button type="button" class="onglet" data-filtre="documents" aria-pressed="true">Documents <span class="onglet-compte"></span></button>
-                    <button type="button" class="onglet" data-filtre="audios" aria-pressed="false">Audios seuls <span class="onglet-compte"></span></button>
+                    <button type="button" class="onglet" data-filtre="audios" aria-pressed="false">Audios <span class="onglet-compte"></span></button>
                 </div>
                 <div id="listeHistorique" class="historique">
                     <p id="aucunHistorique" class="historique-vide">Aucun enregistrement pour l'instant</p>
@@ -123,7 +123,7 @@
                         <span class="libelle">Enregistrer</span>
                     </button>
                     <h2 id="titreCapture" class="capture-titre">Votre voix devient un document</h2>
-                    <p id="sousCapture" class="capture-sous">Touchez l'orbe pour enregistrer, ou importez un fichier.</p>
+                    <p id="sousCapture" class="capture-sous">Touchez l'orbe pour enregistrer, ou importez un fichier. L'audio est toujours sauvegardé automatiquement.</p>
                     <label id="zoneDepot" class="depot">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
                         <span>Importer ou glisser un fichier</span>
@@ -137,7 +137,6 @@
                         <button type="button" class="pastille" data-mode="bullet" aria-pressed="false">Puces</button>
                         <button type="button" class="pastille" data-mode="todo" aria-pressed="false">Tâches</button>
                         <button type="button" class="pastille" data-mode="brut" aria-pressed="false">Transcription brute</button>
-                        <button type="button" class="pastille pastille-audio" data-mode="audio" aria-pressed="false" title="Garde l'audio sans l'analyser : vous pourrez l'analyser plus tard depuis la bibliothèque">Audio seul</button>
                     </div>
                     <p id="statut" class="statut" role="status" aria-live="polite"></p>
 
@@ -203,7 +202,7 @@
                     </div>
 
                     <div id="panneauAnalyse" class="panneau-analyse" hidden>
-                        <p class="panneau-analyse-texte">Cet audio est sauvegardé sans analyse. Choisissez un format pour le transformer en document.</p>
+                        <p class="panneau-analyse-texte">Cet audio est sauvegardé mais n'a pas encore été analysé. Choisissez un format pour le transformer en document.</p>
                         <div class="panneau-analyse-actions">
                             <select id="selectModeAnalyse" class="select select-petit" aria-label="Format de l'analyse">
                                 <option value="resume">Résumé</option>
