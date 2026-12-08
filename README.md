@@ -76,8 +76,11 @@ avoir été confirmé, son mot de passe est invalidé au passage.
 
 ## Fonctionnement
 
-- **Audio** : le fichier est reçu dans `uploads/` (dossier temporaire), envoyé à Gemini — directement s'il fait
-  moins de 15 Mo, sinon via l'API Files de Gemini — puis stocké dans MongoDB (GridFS, collection `audios`).
+- **Audio** : le fichier est reçu dans `uploads/` (dossier temporaire), stocké dans MongoDB (GridFS, collection
+  `audios`), puis envoyé à Gemini. Avant l'envoi, il est converti en MP3 mono 16 kHz 24 kbit/s avec ffmpeg (paquet
+  `ffmpeg-static`, installé par `npm install`) : Gemini ne lit pas le WebM des enregistrements du navigateur, et une
+  heure d'audio ne pèse plus qu'environ 10 Mo. Le fichier converti part directement s'il fait moins de 15 Mo, sinon
+  via l'API Files de Gemini. L'audio d'origine reste stocké tel quel pour la réécoute.
   Il survit donc aux redéploiements. Il n'est accessible qu'à son propriétaire (`GET /audio/:id`, avec jeton).
   Taille maximale : 500 Mo par défaut (`TAILLE_MAX_FICHIER_MO`, 2 Go au plus, limite de Gemini). Attention à la
   capacité de votre offre MongoDB (512 Mo sur l'offre gratuite d'Atlas) : un audio plus gros que l'espace restant
