@@ -92,7 +92,7 @@ const MODELE_GEMINI = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
 const SEUIL_INLINE = 15 * 1024 * 1024;
 // Taille maximale d'un fichier envoyé : 500 Mo par défaut, réglable avec TAILLE_MAX_FICHIER_MO.
 // Plafonnée à 2 Go, la limite de l'API Files de Gemini.
-const TAILLE_MAX_FICHIER = Math.min(entierEnv(process.env.TAILLE_MAX_FICHIER_MO, 500), 2000) * MO;
+const TAILLE_MAX_FICHIER = Math.min(Math.max(entierEnv(process.env.TAILLE_MAX_FICHIER_MO, 500), 1), 2000) * MO;
 
 const app = express();
 app.disable('x-powered-by');
