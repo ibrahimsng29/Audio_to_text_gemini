@@ -98,7 +98,12 @@ avoir été confirmé, son mot de passe est invalidé au passage.
   changement de document, à la déconnexion et à la fermeture de l'onglet.
 - **Sauvegarde automatique de l'audio** : l'audio est stocké dès sa réception, avant l'analyse par Gemini (dans la
   limite du quota de stockage). Tant qu'il n'est pas analysé, il apparaît comme « Non analysé ».
-- **Annulation** : si l'utilisateur annule, l'appel à Gemini est interrompu ; l'audio déjà reçu reste sauvegardé.
+- **Analyse en arrière-plan** : une fois l'audio reçu et sauvegardé, le serveur répond tout de suite (202) et
+  analyse l'audio de son côté. La page suit l'avancement (`GET /historique/:id` toutes les 4 s) : l'analyse continue
+  même si la connexion est coupée ou la page fermée, et le suivi reprend au rechargement. Si Gemini est surchargé,
+  le serveur réessaie jusqu'à 6 fois. En cas d'échec, l'audio reste dans « Audios » avec le message d'erreur.
+  Une analyse interrompue par un redémarrage du serveur est signalée comme échouée, et peut être relancée.
+- **Annulation** : arrête l'analyse sur le serveur (`POST /historique/:id/annuler`) ; l'audio reste sauvegardé.
 
 ## Tests
 
@@ -117,9 +122,11 @@ npm test
 | GET | `/api/config` | Options de connexion proposées (`google` : vrai ou faux). |
 | GET | `/api/auth/google` | Redirige vers Google ; au retour (`/api/auth/google/callback`), ouvre la session ou redirige vers `/?google=erreur`, `annule`, `email`. |
 | GET | `/api/moi` | E-mail et espace de stockage utilisé. |
-| POST | `/transcrire` | Formulaire multipart : `audio`, `mode`, `titreSource`. |
+| POST | `/transcrire` | Formulaire multipart : `audio`, `mode`, `titreSource`. Sauvegarde l'audio et lance l'analyse en arrière-plan (réponse 202). |
 | GET | `/historique?avant=<date ISO>` | 30 transcriptions par page, plus récentes d'abord. |
-| POST | `/historique/:id/analyser` | Analyse un audio déjà sauvegardé. JSON : `{ mode }`. |
+| POST | `/historique/:id/analyser` | Lance l'analyse d'un audio déjà sauvegardé (réponse 202). JSON : `{ mode }`. |
+| GET | `/historique/:id` | État d'un enregistrement : `statut` (`en_cours`, `erreur` ou `null`), `erreur`, texte. |
+| POST | `/historique/:id/annuler` | Annule l'analyse en cours. |
 | PATCH | `/historique/:id` | Enregistre le texte modifié (appelé automatiquement par l'interface). |
 | DELETE | `/historique/:id` | Supprime la transcription et son audio. |
 | GET | `/audio/:id` | Fichier audio d'une transcription. |

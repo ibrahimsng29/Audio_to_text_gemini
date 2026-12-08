@@ -80,9 +80,16 @@ function versItemHistorique(item) {
         mode: item.mode || 'resume',
         date: item.date,
         texte: item.texte || '',
-        aAudio: Boolean(item.aAudio)
+        aAudio: Boolean(item.aAudio),
+        statut: item.statut || null,       // 'en_cours' pendant l'analyse, 'erreur' si elle a échoué
+        erreur: item.erreur || null,
+        modeDemande: item.modeDemande || null
     };
 }
+
+const STATUT_EN_COURS = 'en_cours';
+const STATUT_ERREUR = 'erreur';
+const DELAI_SUIVI = 4000;   // ms entre deux vérifications de l'avancement d'une analyse
 
 function texteResultat() {
     return (resDiv.innerText || resDiv.textContent).trim();
@@ -237,7 +244,8 @@ function demarrerApplication() {
 
 /** Remet l'interface à zéro pour que l'utilisateur suivant ne voie rien du précédent. */
 function reinitialiserEspaceTravail() {
-    if (requeteEnCours) { requeteEnCours.abort(); requeteEnCours = null; }
+    // Une analyse suivie continue sur le serveur : on arrête seulement de la suivre.
+    if (requeteEnCours) { requeteEnCours.suivi ? requeteEnCours.arreter() : requeteEnCours.abort(); requeteEnCours = null; }
     if (mediaRecorder && mediaRecorder.state !== 'inactive') {
         mediaRecorder.onstop = null;
         mediaRecorder.stop();
@@ -453,20 +461,26 @@ function afficherDocument(item) {
     titreActuel = item.titre;
     texteOriginal = null;
     const audioSeul = estAudioSeul(item);
+    const enCours = item.statut === STATUT_EN_COURS;
     $('docTitre').textContent = item.titre;
-    const morceaux = [LIBELLES_MODES[item.mode] || "Résumé", formaterDate(item.date)];
+    const morceaux = [libelleEtat(item), formaterDate(item.date)];
     if (!item.aAudio) morceaux.push("sans audio");
     $('docMeta').textContent = morceaux.filter(Boolean).join(' · ');
     resDiv.textContent = item.texte;
     resDiv.dir = 'ltr';
-    resDiv.dataset.placeholder = audioSeul ? "Pas encore de texte : lancez l'analyse ci-dessus." : "Le texte structuré apparaîtra ici.";
+    resDiv.dataset.placeholder = enCours
+        ? "Analyse en cours… Vous pouvez quitter la page : le résultat sera enregistré et s'affichera ici."
+        : audioSeul ? "Pas encore de texte : lancez l'analyse ci-dessus." : "Le texte structuré apparaîtra ici.";
+    $('panneauAnalyseTexte').textContent = item.statut === STATUT_ERREUR
+        ? `L'analyse a échoué : ${item.erreur || "erreur inconnue."} L'audio est sauvegardé : vous pouvez la relancer.`
+        : "Cet audio est sauvegardé mais n'a pas encore été analysé. Choisissez un format pour le transformer en document.";
     if (audioSeul) resDiv.removeAttribute('contenteditable');
     else resDiv.setAttribute('contenteditable', 'true');
     $('actionsContainer').hidden = audioSeul;
     $('panneauPdf').hidden = true;
     $('btnOuvrirPdf').setAttribute('aria-expanded', 'false');
-    $('panneauAnalyse').hidden = !audioSeul || !item.aAudio;
-    if (audioSeul) $('selectModeAnalyse').value = modeChoisi;
+    $('panneauAnalyse').hidden = !audioSeul || !item.aAudio || enCours;
+    if (audioSeul) $('selectModeAnalyse').value = item.modeDemande || modeChoisi;
     $('btnAnalyserAudio').disabled = Boolean(requeteEnCours);
     $('modeEditionBadge').hidden = audioSeul;
     $('btnTexteOriginal').hidden = true;
@@ -613,15 +627,15 @@ function verrouillerEnvoi(verrouiller) {
 }
 
 function annulerAnalyse() {
-    const reanalyse = Boolean(requeteEnCours?.reanalyse);
+    const suivi = Boolean(requeteEnCours?.suivi);
     if (requeteEnCours) {
-        requeteEnCours.abort();   // le serveur détecte la coupure et arrête l'analyse
+        requeteEnCours.abort();   // envoi : coupé ; analyse suivie : annulée sur le serveur
         requeteEnCours = null;
     }
     verrouillerEnvoi(false);
     annulerPipeline();
-    // Analyse d'un audio déjà sauvegardé : l'audio reste dans la bibliothèque.
-    if (reanalyse) return definirStatut(statut, "Analyse annulée.", 'alerte');
+    // L'audio était déjà sauvegardé : il reste dans la bibliothèque.
+    if (suivi) return definirStatut(statut, "Analyse annulée. L'audio reste dans « Audios ».", 'alerte');
     if (televersementTermine) {
         // L'audio a été reçu, donc déjà sauvegardé par le serveur : on recharge la bibliothèque pour l'afficher.
         definirStatut(statut, "Analyse annulée. L'audio est conservé dans « Audios ».", 'alerte');
@@ -796,28 +810,18 @@ function envoyerAuServeur(audioBlob, nomFichier, titre) {
         catch { data = { success: false, error: `Réponse inattendue du serveur (${xhr.status}).` }; }
 
         if (data.success) {
-            finaliserPipelineSucces();
-            if (data.avertissement) definirStatut(statut, data.avertissement, 'alerte');
-            else definirStatut(statut, "Analyse terminée. L'audio est sauvegardé dans « Audios ».", 'succes');
+            // Audio reçu et sauvegardé : l'analyse continue sur le serveur, on suit son avancement.
             const nouvelItem = versItemHistorique(data);
             historiqueTranscriptions.unshift(nouvelItem);
             afficherDocument(nouvelItem);
-            if (!nouvelItem.aAudio) viderLecteurAudio();
             actualiserStockage();
+            suivreAnalyse(nouvelItem, data.avertissement);
         } else {
             erreurPipeline();
             const erreur = data.error || "Erreur de transcription.";
             definirStatut(statut, erreur, 'erreur');
-            if (data.audioSauvegarde) {
-                // L'analyse a échoué mais l'audio est gardé : on l'affiche, prêt à être analysé de nouveau.
-                const item = versItemHistorique(data.audioSauvegarde);
-                historiqueTranscriptions.unshift(item);
-                afficherDocument(item);
-                actualiserStockage();
-            } else {
-                messageDocument("L'analyse a échoué", erreur);
-                viderLecteurAudio();
-            }
+            messageDocument("L'analyse a échoué", erreur);
+            viderLecteurAudio();
         }
     };
 
@@ -837,59 +841,132 @@ function envoyerAuServeur(audioBlob, nomFichier, titre) {
     xhr.send(formData);
 }
 
+/** Libellé de l'état d'un enregistrement : format, « Analyse en cours (Réunion) », « Échec de l'analyse »… */
+function libelleEtat(item) {
+    if (item.statut === STATUT_EN_COURS) {
+        const format = LIBELLES_MODES[item.modeDemande];
+        return format ? `Analyse en cours (${format})` : "Analyse en cours";
+    }
+    if (item.statut === STATUT_ERREUR) return "Échec de l'analyse";
+    return LIBELLES_MODES[item.mode] || "Résumé";
+}
+
 /** Analyse un audio sauvegardé mais pas encore analysé (onglet « Audios »). */
 async function analyserAudioSauvegarde() {
     const item = historiqueTranscriptions.find(i => i.id === idActuel);
     if (!item || !estAudioSeul(item) || requeteEnCours) return;
-    const mode = $('selectModeAnalyse').value;
-
-    const controleur = new AbortController();
-    const requete = { abort: () => controleur.abort(), reanalyse: true };
-    requeteEnCours = requete;
-    verrouillerEnvoi(true);
-    demarrerPipeline();
-    [1, 2].forEach(n => etatEtape(n, 'ok'));
-    etatEtape(3, 'encours');
-    $('etapeEnvoi').textContent = '';
-    $('progressionBarre').style.width = '40%';
-    definirStatut(statut, `Analyse de « ${item.titre} » par Gemini…`);
-    $('docMeta').textContent = "Analyse en cours… le résultat s'affichera ici.";
-
+    const btn = $('btnAnalyserAudio');
+    btn.disabled = true;
     try {
         const data = await appelApi(`/historique/${encodeURIComponent(item.id)}/analyser`, {
             method: 'POST',
-            body: JSON.stringify({ mode }),
-            signal: controleur.signal
+            body: JSON.stringify({ mode: $('selectModeAnalyse').value })
         });
-        if (controleur.signal.aborted) {
-            if (idActuel === item.id) afficherDocument(item);
+        if (!data.success) {
+            definirStatut(statut, data.error || "L'analyse n'a pas pu être lancée.", 'erreur');
             return;
         }
-        if (data.success) {
-            finaliserPipelineSucces();
-            definirStatut(statut, "Analyse terminée. Le document est maintenant dans « Documents ».", 'succes');
-            Object.assign(item, versItemHistorique(data));
-            if (idActuel === item.id) afficherDocument(item);
-            else mettreAJourAffichageHistorique();
-        } else {
-            erreurPipeline();
-            definirStatut(statut, data.error || "L'analyse a échoué.", 'erreur');
-            if (idActuel === item.id) afficherDocument(item);
-        }
-    } catch (err) {
-        if (err.name === 'AbortError') {
-            if (idActuel === item.id) afficherDocument(item);
-            return;
-        }
-        erreurPipeline();
-        if (token()) definirStatut(statut, "Erreur réseau : impossible de joindre le serveur.", 'erreur');
+        Object.assign(item, versItemHistorique(data));
         if (idActuel === item.id) afficherDocument(item);
+        suivreAnalyse(item);
+    } catch {
+        if (token()) definirStatut(statut, "Erreur réseau : impossible de joindre le serveur.", 'erreur');
     } finally {
+        btn.disabled = Boolean(requeteEnCours);
+    }
+}
+
+/**
+ * Suit une analyse qui tourne sur le serveur : demande son état toutes les quelques secondes
+ * jusqu'au résultat. Une coupure réseau n'arrête rien : on réessaie, l'analyse continue là-bas.
+ */
+function suivreAnalyse(item, avertissement = null) {
+    const url = `/historique/${encodeURIComponent(item.id)}`;
+    let arrete = false;
+    let minuterie = null;
+    const arreter = () => { arrete = true; clearTimeout(minuterie); };
+    const requete = {
+        suivi: true,
+        id: item.id,
+        arreter,
+        abort: () => {   // « Annuler » : l'analyse est arrêtée sur le serveur, l'audio reste
+            arreter();
+            appelApi(`${url}/annuler`, { method: 'POST' }).then(data => {
+                if (data.success) Object.assign(item, versItemHistorique(data));
+                else item.statut = null;
+                if (!item.aAudio) historiqueTranscriptions = historiqueTranscriptions.filter(i => i.id !== item.id);
+                if (idActuel === item.id) item.aAudio ? afficherDocument(item) : viderDocument();
+                else mettreAJourAffichageHistorique();
+            }).catch(() => {});
+        }
+    };
+    const terminer = () => {
+        arreter();
         if (requeteEnCours === requete) {
             requeteEnCours = null;
             verrouillerEnvoi(false);
         }
-    }
+    };
+    const messageAttente = "Analyse par Gemini… Vous pouvez quitter la page : le résultat sera enregistré.";
+
+    requeteEnCours = requete;
+    verrouillerEnvoi(true);
+    if ($('progression').hidden || $('progression').dataset.etat !== 'encours') demarrerPipeline();
+    [1, 2].forEach(n => etatEtape(n, 'ok'));
+    etatEtape(3, 'encours');
+    $('etapeEnvoi').textContent = '';
+    $('progressionBarre').style.width = '75%';
+    $('btnAnnuler').hidden = false;
+    if (avertissement) definirStatut(statut, avertissement, 'alerte');
+    else definirStatut(statut, messageAttente);
+
+    const verifier = async () => {
+        if (arrete) return;
+        let data;
+        try {
+            data = await appelApi(url);
+        } catch {
+            if (arrete || !token()) return;
+            definirStatut(statut, "Connexion perdue… L'analyse continue sur le serveur, nouvel essai dans quelques secondes.", 'alerte');
+            minuterie = setTimeout(verifier, DELAI_SUIVI * 2);
+            return;
+        }
+        if (arrete) return;
+        if (!data.success) {   // enregistrement supprimé entre-temps
+            terminer();
+            masquerProgression();
+            historiqueTranscriptions = historiqueTranscriptions.filter(i => i.id !== item.id);
+            if (idActuel === item.id) viderDocument(); else mettreAJourAffichageHistorique();
+            return;
+        }
+        Object.assign(item, versItemHistorique(data));
+        if (item.statut === STATUT_EN_COURS) {
+            if (!avertissement) definirStatut(statut, messageAttente);
+            minuterie = setTimeout(verifier, DELAI_SUIVI);
+            return;
+        }
+
+        terminer();
+        if (item.statut === STATUT_ERREUR) {
+            erreurPipeline();
+            definirStatut(statut, item.aAudio
+                ? `${item.erreur} L'audio est sauvegardé : vous pouvez relancer l'analyse.`
+                : item.erreur, 'erreur');
+            if (!item.aAudio) {   // ni audio ni texte : rien à garder
+                historiqueTranscriptions = historiqueTranscriptions.filter(i => i.id !== item.id);
+                appelApi(url, { method: 'DELETE' }).catch(() => {});
+                if (idActuel === item.id) messageDocument("L'analyse a échoué", item.erreur || '');
+                else mettreAJourAffichageHistorique();
+                return;
+            }
+        } else {
+            finaliserPipelineSucces();
+            definirStatut(statut, "Analyse terminée.", 'succes');
+        }
+        if (idActuel === item.id) afficherDocument(item);
+        else mettreAJourAffichageHistorique();
+    };
+    minuterie = setTimeout(verifier, DELAI_SUIVI);
 }
 
 // =========================================================
@@ -1006,6 +1083,15 @@ async function chargerHistoriqueDepuisBDD(suite = false) {
         historiqueTranscriptions = suite ? historiqueTranscriptions.concat(elements) : elements;
         historiqueEncorePlus = Boolean(data.encorePlus);
         mettreAJourAffichageHistorique();
+        // Une analyse lancée avant (page fermée ou rechargée) continue : on reprend son suivi.
+        const enCours = historiqueTranscriptions.find(i => i.statut === STATUT_EN_COURS);
+        if (enCours && !requeteEnCours) {
+            if (!idActuel) {   // aucun document ouvert : on montre celui en cours d'analyse
+                afficherDocument(enCours);
+                if (enCours.aAudio) chargerAudioDepuisServeur(enCours.id);
+            }
+            suivreAnalyse(enCours);
+        }
     } catch (err) {
         console.error("Erreur chargement historique :", err);
     }
@@ -1035,6 +1121,13 @@ async function supprimerTranscription(item) {
     try {
         const data = await appelApi(`/historique/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
         if (!data.success) return alert(data.error || "Suppression impossible.");
+        if (requeteEnCours?.suivi && requeteEnCours.id === item.id) {   // son analyse est arrêtée par le serveur
+            requeteEnCours.arreter();
+            requeteEnCours = null;
+            verrouillerEnvoi(false);
+            masquerProgression();
+            definirStatut(statut, '');
+        }
         historiqueTranscriptions = historiqueTranscriptions.filter(i => i.id !== item.id);
         actualiserStockage();
         if (idActuel === item.id) viderDocument();
@@ -1086,7 +1179,7 @@ function mettreAJourAffichageHistorique() {
         if (item.id === idActuel) ouvrir.setAttribute('aria-current', 'true');
         ouvrir.append(
             element('span', 'historique-titre', item.titre),
-            element('span', 'historique-meta', `${LIBELLES_MODES[item.mode] || "Résumé"} · ${formaterDate(item.date)}`)
+            element('span', 'historique-meta', `${libelleEtat(item)} · ${formaterDate(item.date)}`)
         );
         ouvrir.addEventListener('click', () => ouvrirDepuisHistorique(item));
 
@@ -1110,7 +1203,7 @@ function afficherRecents() {
     derniers.forEach(item => {
         const b = element('button', 'recent' + (item.id === idActuel ? ' actif' : ''));
         b.type = 'button';
-        const meta = (estAudioSeul(item) ? "Non analysé · " : '') + formaterDate(item.date);
+        const meta = (estAudioSeul(item) || item.statut ? `${libelleEtat(item)} · ` : '') + formaterDate(item.date);
         b.append(element('span', 'recent-titre', item.titre), element('span', 'recent-meta', meta));
         b.addEventListener('click', () => ouvrirDepuisHistorique(item));
         zone.appendChild(b);

@@ -129,7 +129,15 @@ app.use('/polices/unbounded', express.static(path.join(__dirname, 'node_modules/
 // 🗄️ BASE DE DONNÉES
 // ==========================================
 mongoose.connect(process.env.MONGO_URI)
-    .then(() => console.log('✅ Connecté à MongoDB'))
+    .then(async () => {
+        console.log('✅ Connecté à MongoDB');
+        // Les analyses en cours avant un redémarrage sont perdues : on le signale (l'audio, lui, est gardé).
+        const { modifiedCount } = await Transcription.updateMany(
+            { statut: STATUT_EN_COURS },
+            { statut: STATUT_ERREUR, erreurAnalyse: "Analyse interrompue par un redémarrage du serveur. Relancez-la." }
+        );
+        if (modifiedCount) console.log(`${modifiedCount} analyse(s) interrompue(s) par le redémarrage.`);
+    })
     .catch(err => {
         console.error('❌ Erreur MongoDB :', err.message);
         process.exit(1);
@@ -188,6 +196,10 @@ const transcriptionSchema = new mongoose.Schema({
     mode: String,
     audioFileId: mongoose.Schema.Types.ObjectId, // fichier stocké dans GridFS
     audioMime: String,
+    // Analyse en arrière-plan : « en_cours » pendant l'analyse, « erreur » si elle a échoué, absent sinon
+    statut: String,
+    erreurAnalyse: String,
+    modeDemande: String,     // format demandé pendant l'analyse
     // Anciens champs (enregistrements créés avant GridFS)
     audioUrl: String,
     audioPath: String,
@@ -198,6 +210,8 @@ const Transcription = mongoose.model('Transcription', transcriptionSchema);
 
 // Audio sauvegardé mais pas (encore) analysé : mode « audio », texte vide.
 const MODE_AUDIO_SEUL = 'audio';
+const STATUT_EN_COURS = 'en_cours';
+const STATUT_ERREUR = 'erreur';
 const idValide = (id) => mongoose.isValidObjectId(id);
 
 const bucketAudio = () => new mongoose.mongo.GridFSBucket(mongoose.connection.db, { bucketName: 'audios' });
@@ -617,18 +631,11 @@ class ErreurClient extends Error {
     constructor(status, message) { super(message); this.status = status; }
 }
 
-/** Contrôleur qui s'interrompt si le client annule (ou perd la connexion). */
-function controleurAnnulation(res) {
-    const controleur = new AbortController();
-    res.on('close', () => { if (!res.writableEnded) controleur.abort(new Error('Requête annulée par le client')); });
-    return controleur;
-}
-
 /**
  * Analyse un fichier audio du disque avec Gemini et renvoie le texte produit.
  * Réserve une analyse du plafond journalier (rendue en cas d'échec).
  */
-async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal }) {
+async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxTentatives }) {
     const annulerQuota = await reserverQuota('analyses');
     if (!annulerQuota) throw new ErreurClient(429, "Le site a atteint sa limite quotidienne d'analyses. Réessayez demain.");
 
@@ -652,7 +659,7 @@ async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal }) {
             const audioBase64 = (await fs.promises.readFile(chemin)).toString('base64');
             partieAudio = { inlineData: { mimeType, data: audioBase64 } };
         }
-        const response = await appelerGeminiAvecReessai([partieAudio, { text: MODES[mode] }], { signal });
+        const response = await appelerGeminiAvecReessai([partieAudio, { text: MODES[mode] }], { signal, maxTentatives });
         return response?.text || "Aucune transcription générée.";
     } catch (erreur) {
         await annulerQuota();
@@ -678,13 +685,68 @@ async function verifierEspaceDisponible(userId, taille) {
     return null;
 }
 
-const repondreErreurClient = (res, erreur) => res.status(erreur.status).json({ success: false, error: erreur.message });
+// Analyses en cours sur ce serveur : identifiant de l'enregistrement → AbortController
+const analysesEnCours = new Map();
+
+/**
+ * Lance l'analyse en arrière-plan et rend la main tout de suite. Elle ne dépend donc plus de la
+ * connexion du navigateur : une analyse d'une heure d'audio (plusieurs minutes, avec les nouveaux
+ * essais si Gemini est surchargé) continue même si la connexion est coupée ou la page fermée.
+ * La page suit l'avancement avec GET /historique/:id.
+ * `preparer` renvoie le fichier à analyser : { chemin, taille, mimeType, temporaire }.
+ */
+function lancerAnalyseEnArrierePlan({ id, userId, mode, preparer }) {
+    const controleur = new AbortController();
+    analysesEnCours.set(String(id), controleur);
+    (async () => {
+        let fichier = null;
+        try {
+            fichier = await preparer();
+            const texte = await analyserAvecGemini({ ...fichier, mode, signal: controleur.signal, maxTentatives: 6 });
+            if (controleur.signal.aborted) return;
+            await Transcription.updateOne(
+                { _id: id, userId, statut: STATUT_EN_COURS },
+                { $set: { texte, mode }, $unset: { statut: 1, erreurAnalyse: 1, modeDemande: 1 } }
+            );
+        } catch (erreur) {
+            if (controleur.signal.aborted) return;
+            let message = "L'analyse a échoué. Réessayez dans quelques minutes.";
+            if (erreur instanceof ErreurClient) message = erreur.message;
+            else if (erreur?.code === 'ENOENT' || /FileNotFound/i.test(erreur?.name || '')) message = "Le fichier audio n'est plus disponible.";
+            else console.error("Erreur pendant l'analyse :", erreur);
+            await Transcription.updateOne(
+                { _id: id, userId, statut: STATUT_EN_COURS },
+                { statut: STATUT_ERREUR, erreurAnalyse: message }
+            ).catch(err => console.error("Impossible d'enregistrer l'échec de l'analyse :", err.message));
+        } finally {
+            analysesEnCours.delete(String(id));
+            if (fichier?.temporaire) supprimerFichierTemporaire(fichier.chemin);
+        }
+    })();
+}
+
+/** Recopie l'audio stocké dans la base vers un fichier temporaire (Gemini et ffmpeg lisent un fichier). */
+async function copierAudioVersFichier(t) {
+    const mimeType = t.audioMime || 'audio/webm';
+    const chemin = path.join(uploadDir, `analyse-${Date.now()}-${crypto.randomBytes(8).toString('hex')}${extensionPourMime(mimeType)}`);
+    try {
+        await new Promise((resolve, reject) => {
+            bucketAudio().openDownloadStream(t.audioFileId)
+                .on('error', reject)
+                .pipe(fs.createWriteStream(chemin))
+                .on('error', reject)
+                .on('finish', resolve);
+        });
+        const { size } = await fs.promises.stat(chemin);
+        return { chemin, taille: size, mimeType, temporaire: true };
+    } catch (erreur) {
+        supprimerFichierTemporaire(chemin);
+        throw erreur;
+    }
+}
 
 app.post('/transcrire', verifierToken, limiteTranscription, upload.single('audio'), async (req, res, next) => {
-    const cheminTemp = req.file?.path;
-    const controleur = controleurAnnulation(res);
-    let enregistrement = null;   // créé dès réception : l'audio est gardé même si l'analyse échoue
-
+    let cheminTemp = req.file?.path;
     try {
         if (!req.file) {
             return res.status(400).json({ success: false, error: "Aucun fichier audio reçu." });
@@ -696,98 +758,70 @@ app.post('/transcrire', verifierToken, limiteTranscription, upload.single('audio
 
         // 1. Sauvegarde automatique de l'audio, avant toute analyse (sauf si l'espace est plein).
         let avertissement = null;
+        let audioFileId = null;
         const espacePlein = await verifierEspaceDisponible(req.user.id, req.file.size);
-        if (espacePlein) {
-            avertissement = `Transcription enregistrée, mais pas l'audio : ${espacePlein}`;
-        } else {
-            const audioFileId = await stockerAudioDansGridFS(cheminTemp, req.file.filename, mimeType, req.user.id);
-            enregistrement = await Transcription.create({
-                userId: req.user.id, titre, texte: '', mode: MODE_AUDIO_SEUL, audioFileId, audioMime: mimeType
-            });
-        }
-        if (controleur.signal.aborted) return;   // annulé : l'audio reste dans la section « Audios »
+        if (espacePlein) avertissement = `L'audio sera analysé, mais pas sauvegardé : ${espacePlein}`;
+        else audioFileId = await stockerAudioDansGridFS(cheminTemp, req.file.filename, mimeType, req.user.id);
 
-        // 2. Analyse par Gemini
-        let texteFinal;
-        try {
-            texteFinal = await analyserAvecGemini({
-                chemin: cheminTemp, taille: req.file.size, mimeType, mode, signal: controleur.signal
-            });
-        } catch (erreur) {
-            if (controleur.signal.aborted || !(erreur instanceof ErreurClient)) throw erreur;
-            // L'analyse a échoué mais l'audio est sauvegardé : il pourra être analysé plus tard.
-            return res.status(erreur.status).json({
-                success: false,
-                error: enregistrement ? `${erreur.message} L'audio est sauvegardé : vous pourrez relancer l'analyse depuis la bibliothèque.` : erreur.message,
-                ...(enregistrement ? { audioSauvegarde: formaterTranscription(enregistrement) } : {})
-            });
-        }
-        if (controleur.signal.aborted) return;
-
-        // 3. Le texte complète l'enregistrement
-        if (enregistrement) {
-            enregistrement = await Transcription.findOneAndUpdate(
-                { _id: enregistrement._id, userId: req.user.id }, { texte: texteFinal, mode }, { returnDocument: 'after' }
-            ).lean();
-        }
-        if (!enregistrement) {
-            enregistrement = await Transcription.create({ userId: req.user.id, titre, texte: texteFinal, mode, audioMime: mimeType });
-        }
-
-        res.json({
-            success: true, ...formaterTranscription(enregistrement),
-            ...(avertissement ? { avertissement } : {})
+        const enregistrement = await Transcription.create({
+            userId: req.user.id, titre, texte: '', mode: MODE_AUDIO_SEUL, audioFileId, audioMime: mimeType,
+            statut: STATUT_EN_COURS, modeDemande: mode
         });
+
+        // 2. Analyse en arrière-plan : le fichier temporaire lui appartient désormais.
+        const fichier = { chemin: cheminTemp, taille: req.file.size, mimeType, temporaire: true };
+        cheminTemp = null;
+        lancerAnalyseEnArrierePlan({ id: enregistrement._id, userId: req.user.id, mode, preparer: async () => fichier });
+
+        res.status(202).json({ success: true, ...formaterTranscription(enregistrement), ...(avertissement ? { avertissement } : {}) });
     } catch (error) {
-        if (controleur.signal.aborted) return;
-        if (error instanceof ErreurClient) return repondreErreurClient(res, error);
         next(error);
     } finally {
         supprimerFichierTemporaire(cheminTemp);
     }
 });
 
-// 🧠 Analyse d'un audio déjà sauvegardé
+// 🧠 Analyse (ou nouvelle analyse) d'un audio déjà sauvegardé
 app.post('/historique/:id/analyser', verifierToken, limiteTranscription, async (req, res, next) => {
-    const controleur = controleurAnnulation(res);
-    let cheminTemp = null;
     try {
         if (!idValide(req.params.id)) return res.status(400).json({ success: false, error: "Identifiant invalide." });
         const mode = Object.hasOwn(MODES, req.body?.mode) ? req.body.mode : 'resume';
 
-        const t = await Transcription.findOne({ _id: req.params.id, userId: req.user.id }).lean();
-        if (!t) return res.status(404).json({ success: false, error: "Enregistrement introuvable." });
-        if (!t.audioFileId) return res.status(404).json({ success: false, error: "Le fichier audio n'est plus disponible." });
-
-        // Gemini lit un fichier : on recopie l'audio de la base vers un fichier temporaire.
-        const mimeType = t.audioMime || 'audio/webm';
-        cheminTemp = path.join(uploadDir, `analyse-${Date.now()}-${crypto.randomBytes(8).toString('hex')}${extensionPourMime(mimeType)}`);
-        await new Promise((resolve, reject) => {
-            bucketAudio().openDownloadStream(t.audioFileId)
-                .on('error', reject)
-                .pipe(fs.createWriteStream(cheminTemp))
-                .on('error', reject)
-                .on('finish', resolve);
-        });
-        const { size } = await fs.promises.stat(cheminTemp);
-
-        const texte = await analyserAvecGemini({ chemin: cheminTemp, taille: size, mimeType, mode, signal: controleur.signal });
-        if (controleur.signal.aborted) return;
-
-        const resultat = await Transcription.findOneAndUpdate(
-            { _id: t._id, userId: req.user.id }, { texte, mode }, { returnDocument: 'after' }
+        const t = await Transcription.findOneAndUpdate(
+            { _id: req.params.id, userId: req.user.id, audioFileId: { $ne: null }, statut: { $ne: STATUT_EN_COURS } },
+            { $set: { statut: STATUT_EN_COURS, modeDemande: mode }, $unset: { erreurAnalyse: 1 } },
+            { returnDocument: 'after' }
         ).lean();
-        if (!resultat) return res.status(404).json({ success: false, error: "Enregistrement supprimé pendant l'analyse." });
-        res.json({ success: true, ...formaterTranscription(resultat) });
-    } catch (error) {
-        if (controleur.signal.aborted) return;
-        if (error instanceof ErreurClient) return repondreErreurClient(res, error);
-        if (error?.code === 'ENOENT' || /FileNotFound/i.test(error?.name || '')) {
+        if (!t) {
+            const existant = await Transcription.findOne({ _id: req.params.id, userId: req.user.id }).lean();
+            if (!existant) return res.status(404).json({ success: false, error: "Enregistrement introuvable." });
+            if (existant.statut === STATUT_EN_COURS) return res.status(409).json({ success: false, error: "Une analyse de cet audio est déjà en cours." });
             return res.status(404).json({ success: false, error: "Le fichier audio n'est plus disponible." });
         }
+
+        lancerAnalyseEnArrierePlan({ id: t._id, userId: req.user.id, mode, preparer: () => copierAudioVersFichier(t) });
+        res.status(202).json({ success: true, ...formaterTranscription(t) });
+    } catch (error) {
         next(error);
-    } finally {
-        supprimerFichierTemporaire(cheminTemp);
+    }
+});
+
+// ⏹️ Annulation d'une analyse en cours : l'audio reste sauvegardé
+app.post('/historique/:id/annuler', verifierToken, async (req, res, next) => {
+    try {
+        if (!idValide(req.params.id)) return res.status(400).json({ success: false, error: "Identifiant invalide." });
+        const t = await Transcription.findOneAndUpdate(
+            { _id: req.params.id, userId: req.user.id, statut: STATUT_EN_COURS },
+            { $unset: { statut: 1, erreurAnalyse: 1, modeDemande: 1 } },
+            { returnDocument: 'after' }
+        ).lean();
+        if (!t) return res.status(404).json({ success: false, error: "Aucune analyse en cours pour cet enregistrement." });
+        analysesEnCours.get(String(t._id))?.abort(new Error('Analyse annulée'));
+        // Sans audio ni texte (espace plein), l'enregistrement n'a plus de raison d'exister.
+        if (!t.audioFileId && !t.texte) await Transcription.deleteOne({ _id: t._id });
+        res.json({ success: true, ...formaterTranscription(t) });
+    } catch (error) {
+        next(error);
     }
 });
 
@@ -803,13 +837,17 @@ function formaterTranscription(t) {
         texte: t.texte,
         mode: t.mode || 'resume',
         date: t.date,
-        aAudio: Boolean(t.audioFileId || t.audioPath)
+        aAudio: Boolean(t.audioFileId || t.audioPath),
+        statut: t.statut || null,
+        erreur: t.erreurAnalyse || null,
+        modeDemande: t.modeDemande || null
     };
 }
 
 app.get('/historique', verifierToken, async (req, res, next) => {
     try {
-        const filtre = { userId: req.user.id };
+        // Un échec sans audio ni texte (espace plein) n'a rien à montrer : il est masqué.
+        const filtre = { userId: req.user.id, $nor: [{ statut: STATUT_ERREUR, audioFileId: null, texte: '' }] };
         const avant = req.query.avant ? new Date(String(req.query.avant)) : null;
         if (avant && !Number.isNaN(avant.getTime())) filtre.date = { $lt: avant };
 
@@ -823,6 +861,18 @@ app.get('/historique', verifierToken, async (req, res, next) => {
             historique: elements.slice(0, TAILLE_PAGE).map(formaterTranscription),
             encorePlus: elements.length > TAILLE_PAGE
         });
+    } catch (error) {
+        next(error);
+    }
+});
+
+// 🔎 Un enregistrement (la page suit ainsi l'avancement d'une analyse)
+app.get('/historique/:id', verifierToken, async (req, res, next) => {
+    try {
+        if (!idValide(req.params.id)) return res.status(400).json({ success: false, error: "Identifiant invalide." });
+        const t = await Transcription.findOne({ _id: req.params.id, userId: req.user.id }).lean();
+        if (!t) return res.status(404).json({ success: false, error: "Enregistrement introuvable." });
+        res.set('Cache-Control', 'no-store').json({ success: true, ...formaterTranscription(t) });
     } catch (error) {
         next(error);
     }
@@ -858,6 +908,7 @@ app.delete('/historique/:id', verifierToken, async (req, res, next) => {
         if (!suppression) {
             return res.status(404).json({ success: false, error: "Transcription introuvable ou non autorisée." });
         }
+        analysesEnCours.get(String(suppression._id))?.abort(new Error('Enregistrement supprimé'));
 
         await supprimerAudioGridFS(suppression.audioFileId);
         if (suppression.audioPath && path.resolve(suppression.audioPath).startsWith(uploadDir + path.sep)) {
