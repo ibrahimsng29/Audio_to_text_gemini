@@ -275,6 +275,9 @@ a.btn { text-decoration: none; }
 .depot.desactive { opacity: 0.5; pointer-events: none; }
 
 .pastilles { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.option-precision { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--texte-2); cursor: pointer; user-select: none; }
+.option-precision input { accent-color: var(--or); width: 16px; height: 16px; margin: 0; }
+.option-precision-petite { font-size: 12.5px; }
 .pastille {
     height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--bord);
     background: rgba(20, 14, 38, 0.5); color: var(--discret); font-size: 13px; font-weight: 500;

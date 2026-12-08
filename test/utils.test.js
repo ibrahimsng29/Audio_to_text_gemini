@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
     MODES, normaliserEmail, validerMotDePasse, analyserDestinataires, nettoyerTitre, validerTexte,
     extensionPourMime, estMimeAutorise, mimeDeBase, estErreurTemporaire, delaiReessai,
-    delaiReessaiPatient, estModeleIntrouvable,
     retirerEmojis, estMajoritairementArabe, LIMITES
 } from '../lib/utils.js';
 
@@ -126,16 +125,3 @@ test('jeton d’identité Google', async () => {
     assert.equal(profilGoogleValide(null, 'mon-client', maintenant), null);
 });
 
-test('delaiReessaiPatient : de 15 s à 2 min maximum', () => {
-    assert.equal(delaiReessaiPatient(0, 0), 15000);
-    assert.equal(delaiReessaiPatient(1, 0), 30000);
-    assert.equal(delaiReessaiPatient(3, 0), 120000);
-    assert.equal(delaiReessaiPatient(9, 0), 120000);
-    assert.ok(delaiReessaiPatient(9, 1) <= 125000);
-});
-
-test('estModeleIntrouvable', () => {
-    assert.ok(estModeleIntrouvable({ status: 404, message: 'models/x is not found' }));
-    assert.ok(!estModeleIntrouvable({ status: 503, message: 'UNAVAILABLE' }));
-    assert.ok(!estModeleIntrouvable(null));
-});

@@ -138,6 +138,10 @@
                         <button type="button" class="pastille" data-mode="todo" aria-pressed="false">Tâches</button>
                         <button type="button" class="pastille" data-mode="brut" aria-pressed="false">Transcription brute</button>
                     </div>
+                    <label class="option-precision" title="Deux modèles transcrivent chaque segment, puis un troisième fusionne et corrige le tout. Plus fiable, mais plus lent et consomme plus de quota gratuit.">
+                        <input type="checkbox" id="caseHautePrecision">
+                        <span>Fusion haute précision (multi-modèles)</span>
+                    </label>
                     <p id="statut" class="statut" role="status" aria-live="polite"></p>
 
                     <!-- Progression de l'analyse -->
@@ -145,9 +149,10 @@
                         <div class="progression-barre"><span id="progressionBarre"></span></div>
                         <ol class="etapes">
                             <li data-etape="1"><span class="etape-point" aria-hidden="true"></span>Envoi <span class="etape-etat" id="etapeEnvoi"></span></li>
-                            <li data-etape="2"><span class="etape-point" aria-hidden="true"></span>Réception</li>
-                            <li data-etape="3"><span class="etape-point" aria-hidden="true"></span><span id="etapeTraitement">Analyse Gemini</span></li>
-                            <li data-etape="4"><span class="etape-point" aria-hidden="true"></span>Prêt</li>
+                            <li data-etape="2"><span class="etape-point" aria-hidden="true"></span>Compression</li>
+                            <li data-etape="3"><span class="etape-point" aria-hidden="true"></span><span id="etapeTraitement">Transcription</span></li>
+                            <li data-etape="4"><span class="etape-point" aria-hidden="true"></span>Fusion</li>
+                            <li data-etape="5"><span class="etape-point" aria-hidden="true"></span>Prêt</li>
                         </ol>
                         <button id="btnAnnuler" class="btn btn-secondaire btn-petit" hidden>Annuler</button>
                     </div>
@@ -212,6 +217,10 @@
                                 <option value="todo">Tâches</option>
                                 <option value="brut">Transcription brute</option>
                             </select>
+                            <label class="option-precision option-precision-petite">
+                                <input type="checkbox" id="caseHautePrecisionAnalyse">
+                                <span>Haute précision</span>
+                            </label>
                             <button id="btnAnalyserAudio" class="btn btn-primaire btn-petit">Analyser</button>
                         </div>
                     </div>

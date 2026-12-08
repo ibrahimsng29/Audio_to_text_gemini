@@ -5,7 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import ffmpegPath from 'ffmpeg-static';
-import { convertirPourGemini, decouperAudio, MIME_CONVERTI } from '../lib/audio.js';
+import { convertirPourGemini, decouperAvecChevauchement, decalerHorodatages, dureeAudio, MIME_CONVERTI } from '../lib/audio.js';
 
 const dossier = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-test-'));
 const fabriquer = (nom, args) => {
@@ -30,8 +30,9 @@ test('WebM/Opus du navigateur → MP3 mono 16 kHz', async () => {
     assert.match(i, /Audio: mp3/);
     assert.match(i, /16000 Hz, mono/);
     assert.match(i, /Duration: 00:10:00/);
-    // 24 kbit/s : environ 1,8 Mo pour 10 minutes (une heure ≈ 10 Mo)
-    assert.ok(fs.statSync(mp3).size < 2 * 1024 * 1024);
+    // 32 kbit/s : environ 2,3 Mo pour 10 minutes (une heure ≈ 14 Mo)
+    assert.ok(fs.statSync(mp3).size < 2.5 * 1024 * 1024);
+    assert.equal(Math.round(await dureeAudio(mp3)), 600);
 });
 
 test('vidéo MP4 → seule la piste audio est gardée', async () => {
@@ -63,13 +64,24 @@ test('annulation → ffmpeg arrêté, promesse rejetée, pas de fichier laissé'
 
 test.after(() => fs.rmSync(dossier, { recursive: true, force: true }));
 
-test('découpage d’un long MP3 en morceaux', async () => {
+test('découpage avec chevauchement', async () => {
     const mp3 = await convertirPourGemini(
         fabriquer('long.wav', ['-f', 'lavfi', '-i', 'sine=duration=150', '-ac', '1', '-ar', '16000']), dossier);
-    const morceaux = await decouperAudio(mp3, dossier, 60);
-    assert.equal(morceaux.length, 3);   // 60 s + 60 s + 30 s
-    assert.match(infos(morceaux[0]), /Duration: 00:01:0/);
-    assert.match(infos(morceaux[2]), /Duration: 00:00:[23]/);
-    // un audio plus court que la durée d'un morceau reste en un seul morceau
-    assert.equal((await decouperAudio(mp3, dossier, 600)).length, 1);
+    // segments de 60 s qui se chevauchent de 5 s, découpage au-delà de 90 s
+    const segments = await decouperAvecChevauchement(mp3, dossier, { dureeSegment: 60, chevauchement: 5, seuil: 90 });
+    assert.deepEqual(segments.map(s => [s.debut, Math.round(s.fin)]), [[0, 65], [60, 125], [120, 150]]);
+    assert.ok(segments.every(s => s.temporaire && fs.existsSync(s.chemin)));
+    assert.ok(Math.abs(await dureeAudio(segments[0].chemin) - 65) < 1.5);
+    // sous le seuil : pas de découpage, le fichier lui-même
+    const un = await decouperAvecChevauchement(mp3, dossier, { seuil: 200 });
+    assert.equal(un.length, 1);
+    assert.equal(un[0].chemin, mp3);
+    assert.equal(un[0].temporaire, false);
+});
+
+test('horodatages décalés au début du segment', () => {
+    assert.equal(decalerHorodatages('[00:05] Locuteur 1 : bonjour\n[12:30] Locuteur 2 : oui', 1800),
+        '[00:30:05] Locuteur 1 : bonjour\n[00:42:30] Locuteur 2 : oui');
+    assert.equal(decalerHorodatages('[1:02:03] fin', 0), '[01:02:03] fin');
+    assert.equal(decalerHorodatages('pas d\'horodatage', 60), "pas d'horodatage");
 });
