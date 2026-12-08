@@ -40,6 +40,7 @@ L'application est servie sur http://localhost:3000.
 | `QUOTA_JOUR_EMAILS_COMPTE` | non | E-mails de confirmation par jour (défaut `100`). Avec le précédent : 250, sous la limite de 300/jour de l'offre gratuite de Brevo. |
 | `QUOTA_STOCKAGE_UTILISATEUR_MO` | non | Espace audio par utilisateur, en Mo (défaut `5120`, soit 5 Go). |
 | `QUOTA_STOCKAGE_TOTAL_MO` | non | Espace audio pour tout le site, en Mo (défaut `400`, pour rester sous les 512 Mo d'Atlas gratuit). Tant qu'il est inférieur au quota par utilisateur, c'est lui qui est atteint en premier : relevez-le si votre base MongoDB est plus grande. |
+| `TAILLE_MAX_FICHIER_MO` | non | Taille maximale d'un fichier audio, en Mo (défaut `500`, `2000` au plus : limite de l'API Files de Gemini). |
 | `GOOGLE_CLIENT_ID` | non | Identifiant client OAuth Google. Avec `GOOGLE_CLIENT_SECRET`, active le bouton « Continuer avec Google ». |
 | `GOOGLE_CLIENT_SECRET` | non | Secret du client OAuth Google. |
 
@@ -78,7 +79,9 @@ avoir été confirmé, son mot de passe est invalidé au passage.
 - **Audio** : le fichier est reçu dans `uploads/` (dossier temporaire), envoyé à Gemini — directement s'il fait
   moins de 15 Mo, sinon via l'API Files de Gemini — puis stocké dans MongoDB (GridFS, collection `audios`).
   Il survit donc aux redéploiements. Il n'est accessible qu'à son propriétaire (`GET /audio/:id`, avec jeton).
-  Taille maximale : 100 Mo. Attention à la capacité de votre offre MongoDB (512 Mo sur l'offre gratuite d'Atlas).
+  Taille maximale : 500 Mo par défaut (`TAILLE_MAX_FICHIER_MO`, 2 Go au plus, limite de Gemini). Attention à la
+  capacité de votre offre MongoDB (512 Mo sur l'offre gratuite d'Atlas) : un audio plus gros que l'espace restant
+  est analysé, mais pas sauvegardé.
 - **Confirmation de l'adresse e-mail** : à l'inscription, un lien (valable 24 h) est envoyé. Tant qu'il n'est pas
   cliqué, la connexion est refusée et l'écran de connexion propose de renvoyer l'e-mail. Les comptes créés avant
   cette fonctionnalité doivent aussi confirmer leur adresse une fois.

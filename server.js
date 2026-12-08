@@ -90,7 +90,9 @@ const MODELE_GEMINI = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
 // Au-delà de cette taille, l'audio passe par l'API Files de Gemini (les données
 // intégrées à la requête sont limitées à environ 20 Mo au total).
 const SEUIL_INLINE = 15 * 1024 * 1024;
-const TAILLE_MAX_FICHIER = 100 * 1024 * 1024;
+// Taille maximale d'un fichier envoyé : 500 Mo par défaut, réglable avec TAILLE_MAX_FICHIER_MO.
+// Plafonnée à 2 Go, la limite de l'API Files de Gemini.
+const TAILLE_MAX_FICHIER = Math.min(Math.max(entierEnv(process.env.TAILLE_MAX_FICHIER_MO, 500), 1), 2000) * MO;
 
 const app = express();
 app.disable('x-powered-by');
@@ -317,7 +319,7 @@ async function appelerGeminiAvecReessai(contents, { signal, maxTentatives = 4 } 
 /** Envoie un gros fichier via l'API Files et attend qu'il soit prêt. */
 async function televerserVersGemini(chemin, mimeType, signal) {
     let fichier = await ai.files.upload({ file: chemin, config: { mimeType, abortSignal: signal } });
-    const limite = Date.now() + 5 * 60 * 1000;
+    const limite = Date.now() + 15 * 60 * 1000;   // les gros fichiers peuvent prendre plusieurs minutes
     while (fichier.state === 'PROCESSING') {
         if (Date.now() > limite) throw new Error("Le traitement du fichier par Gemini a pris trop de temps.");
         await attendre(2000, signal);
@@ -513,7 +515,7 @@ const cookieEtat = (valeur, dureeSecondes) =>
 
 // Public : indique à la page quelles options de connexion proposer.
 app.get('/api/config', (req, res) => {
-    res.json({ success: true, google: GOOGLE_CONFIGURE });
+    res.json({ success: true, google: GOOGLE_CONFIGURE, tailleMaxMo: TAILLE_MAX_FICHIER / MO });
 });
 
 app.get('/api/auth/google', limiteAuth, (req, res) => {

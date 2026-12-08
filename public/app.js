@@ -20,7 +20,7 @@ let filtreBibliotheque = 'documents';   // 'documents' ou 'audios'
 let minuterieSauvegarde = null; // sauvegarde automatique en attente
 let fileSauvegardes = Promise.resolve();
 const DELAI_SAUVEGARDE_AUTO = 1200;    // ms après la dernière frappe
-const TAILLE_MAX = 100 * 1024 * 1024;
+let tailleMaxMo = 500;          // remplacée par la valeur du serveur (/api/config)
 
 const $ = (id) => document.getElementById(id);
 const resDiv = $('resultat');
@@ -189,12 +189,19 @@ function afficherRetourVerification() {
     } else messageAuth("Lien de confirmation invalide ou déjà utilisé.");
 }
 
-/** Affiche le bouton « Continuer avec Google » si le serveur le propose. */
-async function proposerConnexionGoogle() {
+/** « 500 Mo » ou « 1,5 Go ». */
+function texteTaille(mo) {
+    return mo >= 1000 ? `${(mo / 1024).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Go` : `${mo} Mo`;
+}
+
+/** Options du serveur : bouton « Continuer avec Google », taille maximale des fichiers. */
+async function chargerConfiguration() {
     try {
         const data = await (await fetch('/api/config')).json();
         $('auth-google').hidden = !data.google;
-    } catch { /* le bouton reste masqué */ }
+        if (Number(data.tailleMaxMo) > 0) tailleMaxMo = Number(data.tailleMaxMo);
+    } catch { /* valeurs par défaut */ }
+    $('tailleMaxTexte').textContent = texteTaille(tailleMaxMo);
 }
 
 /** Retour de Google : ouvre la session (jeton dans le fragment de l'adresse) ou affiche l'erreur. */
@@ -727,8 +734,8 @@ function traiterFichier(fichier) {
         definirStatut(statut, "Ce fichier n'est pas un fichier audio ou vidéo.", 'erreur');
         return;
     }
-    if (fichier.size > TAILLE_MAX) {
-        definirStatut(statut, "Fichier trop volumineux (100 Mo maximum).", 'erreur');
+    if (fichier.size > tailleMaxMo * 1024 * 1024) {
+        definirStatut(statut, `Fichier trop volumineux (${texteTaille(tailleMaxMo)} maximum).`, 'erreur');
         return;
     }
     envoyerAuServeur(fichier, fichier.name, fichier.name.replace(/\.[^.]+$/, ''));
@@ -1234,6 +1241,6 @@ document.addEventListener('DOMContentLoaded', () => {
     viderDocument();
     afficherRetourVerification();
     traiterRetourGoogle();
-    proposerConnexionGoogle();
+    chargerConfiguration();
     if (token()) demarrerApplication();
 });
