@@ -2,6 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import cors from 'cors';
 import { GoogleGenAI, createPartFromUri } from '@google/genai';
+import Anthropic from '@anthropic-ai/sdk';
 import 'dotenv/config';
 import PDFDocument from 'pdfkit';
 import fs from 'fs';
@@ -21,7 +22,7 @@ import {
     cleQuotaDuJour, hacherJeton, entierEnv, formaterTaille,
     lireCookie, decoderJwt, profilGoogleValide
 } from './lib/utils.js';
-import { convertirPourGemini, MIME_CONVERTI } from './lib/audio.js';
+import { convertirPourGemini, decouperAudio, MIME_CONVERTI } from './lib/audio.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -277,6 +278,13 @@ const upload = multer({
 });
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+
+// Claude (facultatif, avec ANTHROPIC_API_KEY) rédige le document à partir de la transcription
+// des audios longs. Sans clé, c'est Gemini qui s'en charge.
+const anthropic = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null;
+const MODELE_CLAUDE = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
+// Au-delà de cette durée, l'audio est transcrit par morceaux de cette durée (en minutes).
+const DUREE_MORCEAU = Math.min(Math.max(entierEnv(process.env.DUREE_MORCEAU_MIN, 20), 5), 60) * 60;
 
 // ==========================================
 // 🛡️ AUTHENTIFICATION ET LIMITES DE REQUÊTES
@@ -671,12 +679,13 @@ class ErreurClient extends Error {
  * Analyse un fichier audio du disque avec Gemini et renvoie le texte produit.
  * Réserve une analyse du plafond journalier (rendue en cas d'échec).
  */
-async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxTentatives, patient, surReessai }) {
+async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxTentatives, patient, surReessai, surEtape }) {
     const annulerQuota = await reserverQuota('analyses');
     if (!annulerQuota) throw new ErreurClient(429, "Le site a atteint sa limite quotidienne d'analyses. Réessayez demain.");
 
     let fichierGemini = null;
     let cheminConverti = null;
+    let morceaux = [];
     try {
         // Conversion en MP3 mono 16 kHz : format accepté par Gemini et fichier bien plus léger.
         // L'audio d'origine, lui, reste stocké tel quel pour la réécoute.
@@ -685,6 +694,11 @@ async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxT
             chemin = cheminConverti;
             taille = (await fs.promises.stat(cheminConverti)).size;
             mimeType = MIME_CONVERTI;
+            // Audio long : transcription par morceaux, puis rédaction à partir du texte.
+            morceaux = (await decouperAudio(cheminConverti, uploadDir, DUREE_MORCEAU, signal)) || [];
+            if (morceaux.length > 1) {
+                return await analyserParMorceaux({ morceaux, mode, signal, maxTentatives, patient, surReessai, surEtape });
+            }
         }
 
         let partieAudio;
@@ -696,7 +710,7 @@ async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxT
             partieAudio = { inlineData: { mimeType, data: audioBase64 } };
         }
         const response = await appelerGeminiAvecReessai([partieAudio, { text: MODES[mode] }], { signal, maxTentatives, patient, surReessai });
-        return response?.text || "Aucune transcription générée.";
+        return { texte: response?.text || "Aucune transcription générée.", mode };
     } catch (erreur) {
         await annulerQuota();
         if (signal?.aborted) throw erreur;
@@ -705,7 +719,72 @@ async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxT
     } finally {
         if (fichierGemini?.name) ai.files.delete({ name: fichierGemini.name }).catch(() => {});
         supprimerFichierTemporaire(cheminConverti);
+        morceaux.forEach(supprimerFichierTemporaire);
     }
+}
+
+/**
+ * Audio long : Gemini transcrit chaque morceau (requêtes plus petites, moins souvent refusées
+ * quand il est surchargé), puis Claude — ou Gemini sans clé Claude — rédige le format demandé
+ * à partir de la transcription complète. Si cette dernière étape échoue, la transcription
+ * complète est gardée plutôt que perdue.
+ */
+async function analyserParMorceaux({ morceaux, mode, signal, maxTentatives, patient, surReessai, surEtape }) {
+    const total = morceaux.length;
+    const textes = [];
+    for (const [i, morceau] of morceaux.entries()) {
+        const partie = `Transcription de la partie ${i + 1} sur ${total}`;
+        await surEtape?.(`${partie}…`);
+        const consigne = `Transcris intégralement cet extrait audio (partie ${i + 1} sur ${total} d'un enregistrement plus long), mot pour mot, dans sa langue d'origine. N'ajoute ni titre, ni commentaire, ni résumé.`;
+        const audioBase64 = (await fs.promises.readFile(morceau)).toString('base64');
+        const reponse = await appelerGeminiAvecReessai(
+            [{ inlineData: { mimeType: MIME_CONVERTI, data: audioBase64 } }, { text: consigne }],
+            { signal, maxTentatives, patient, surReessai: infos => surReessai?.({ ...infos, partie }) }
+        );
+        textes.push((reponse?.text || '').trim());
+    }
+    const transcription = textes.filter(Boolean).join('\n\n');
+    if (!transcription) return { texte: "Aucune transcription générée.", mode };
+    if (mode === 'brut') return { texte: transcription, mode };
+
+    await surEtape?.(anthropic ? "Rédaction du document par Claude…" : "Rédaction du document…");
+    const consigne = MODES[mode].replace(/cet audio/g, 'cet enregistrement');
+    const requete = `Voici la transcription complète d'un enregistrement audio, entre les balises <transcription>.\n\n${consigne}\n\n<transcription>\n${transcription}\n</transcription>`;
+    if (anthropic) {
+        try {
+            return { texte: await redigerAvecClaude(requete, signal), mode };
+        } catch (erreur) {
+            if (signal?.aborted) throw erreur;
+            console.error("Claude indisponible, rédaction par Gemini :", erreur.message);
+        }
+    }
+    try {
+        const reponse = await appelerGeminiAvecReessai([{ text: requete }], { signal, maxTentatives, patient, surReessai });
+        if (reponse?.text) return { texte: reponse.text, mode };
+    } catch (erreur) {
+        if (signal?.aborted) throw erreur;
+        console.error("Rédaction impossible, la transcription complète est gardée :", erreur.message);
+    }
+    return { texte: transcription, mode: 'brut' };
+}
+
+/** Fait rédiger un texte par Claude (réponse en continu : un long document peut prendre plusieurs minutes). */
+async function redigerAvecClaude(requete, signal) {
+    // Si Claude refuse la demande, l'API la relance d'elle-même sur un autre modèle Claude.
+    const avecSecours = /^claude-(opus-5|fable-5|sonnet-5-5)/.test(MODELE_CLAUDE);
+    const flux = anthropic.beta.messages.stream({
+        model: MODELE_CLAUDE,
+        max_tokens: 64000,
+        output_config: { effort: 'medium' },
+        ...(avecSecours ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
+        messages: [{ role: 'user', content: requete }]
+    }, { signal });
+    const message = await flux.finalMessage();
+    if (message.stop_reason === 'refusal') throw new Error("Claude a refusé de traiter ce texte.");
+    const texte = message.content.filter(bloc => bloc.type === 'text').map(bloc => bloc.text).join('').trim();
+    if (!texte) throw new Error("Claude n'a renvoyé aucun texte.");
+    if (message.stop_reason === 'max_tokens') console.warn("Réponse de Claude tronquée (limite de longueur atteinte).");
+    return texte;
 }
 
 /** Message d'erreur si l'audio ne rentre pas dans l'espace de l'utilisateur ou du site, sinon null. */
@@ -738,23 +817,25 @@ function lancerAnalyseEnArrierePlan({ id, userId, mode, preparer }) {
         let fichier = null;
         try {
             fichier = await preparer();
-            // Gemini surchargé : la page affiche quand aura lieu le prochain essai.
-            const surReessai = ({ delai, tentative, maxTentatives }) => {
+            // Message d'avancement affiché par la page (parties d'un long audio, Gemini surchargé…)
+            const surEtape = message => Transcription.updateOne(
+                { _id: id, userId, statut: STATUT_EN_COURS },
+                { etapeAnalyse: message }
+            ).catch(() => {});
+            const surReessai = ({ delai, tentative, maxTentatives, partie }) => {
                 const minutes = Math.max(1, Math.round(delai / 60000));
                 const quand = delai < 60000 ? `${Math.round(delai / 1000)} s` : `${minutes} min`;
-                return Transcription.updateOne(
-                    { _id: id, userId, statut: STATUT_EN_COURS },
-                    { etapeAnalyse: `Gemini est surchargé. Nouvel essai automatique dans ${quand} (essai ${tentative} sur ${maxTentatives}). Vous pouvez quitter la page.` }
-                ).catch(() => {});
+                const contexte = partie ? `${partie} : ` : '';
+                return surEtape(`${contexte}Gemini est surchargé. Nouvel essai automatique dans ${quand} (essai ${tentative} sur ${maxTentatives}). Vous pouvez quitter la page.`);
             };
-            const texte = await analyserAvecGemini({
+            const resultat = await analyserAvecGemini({
                 ...fichier, mode, signal: controleur.signal,
-                maxTentatives: ESSAIS_ARRIERE_PLAN, patient: true, surReessai
+                maxTentatives: ESSAIS_ARRIERE_PLAN, patient: true, surReessai, surEtape
             });
             if (controleur.signal.aborted) return;
             await Transcription.updateOne(
                 { _id: id, userId, statut: STATUT_EN_COURS },
-                { $set: { texte, mode }, $unset: { statut: 1, erreurAnalyse: 1, modeDemande: 1, etapeAnalyse: 1 } }
+                { $set: { texte: resultat.texte, mode: resultat.mode }, $unset: { statut: 1, erreurAnalyse: 1, modeDemande: 1, etapeAnalyse: 1 } }
             );
         } catch (erreur) {
             if (controleur.signal.aborted) return;
