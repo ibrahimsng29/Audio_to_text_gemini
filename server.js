@@ -21,6 +21,7 @@ import {
     cleQuotaDuJour, hacherJeton, entierEnv, formaterTaille,
     lireCookie, decoderJwt, profilGoogleValide
 } from './lib/utils.js';
+import { convertirPourGemini, MIME_CONVERTI } from './lib/audio.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -325,7 +326,11 @@ async function televerserVersGemini(chemin, mimeType, signal) {
         await attendre(2000, signal);
         fichier = await ai.files.get({ name: fichier.name });
     }
-    if (fichier.state === 'FAILED') throw new Error("Gemini n'a pas pu lire ce fichier.");
+    if (fichier.state === 'FAILED') {
+        // Le détail (renvoyé par Gemini) n'apparaît que dans les journaux du serveur.
+        const detail = fichier.error ? ` Détail : ${JSON.stringify(fichier.error)}` : '';
+        throw new Error(`Gemini n'a pas pu lire ce fichier (${mimeType}).${detail}`);
+    }
     return fichier;
 }
 
@@ -628,7 +633,17 @@ async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal }) {
     if (!annulerQuota) throw new ErreurClient(429, "Le site a atteint sa limite quotidienne d'analyses. Réessayez demain.");
 
     let fichierGemini = null;
+    let cheminConverti = null;
     try {
+        // Conversion en MP3 mono 16 kHz : format accepté par Gemini et fichier bien plus léger.
+        // L'audio d'origine, lui, reste stocké tel quel pour la réécoute.
+        cheminConverti = await convertirPourGemini(chemin, uploadDir, signal);
+        if (cheminConverti) {
+            chemin = cheminConverti;
+            taille = (await fs.promises.stat(cheminConverti)).size;
+            mimeType = MIME_CONVERTI;
+        }
+
         let partieAudio;
         if (taille > SEUIL_INLINE) {
             fichierGemini = await televerserVersGemini(chemin, mimeType, signal);
@@ -646,6 +661,7 @@ async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal }) {
         throw new ErreurClient(502, messageErreurGemini(erreur));
     } finally {
         if (fichierGemini?.name) ai.files.delete({ name: fichierGemini.name }).catch(() => {});
+        supprimerFichierTemporaire(cheminConverti);
     }
 }
 
