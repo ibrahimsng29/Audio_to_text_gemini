@@ -33,6 +33,9 @@ L'application est servie sur http://localhost:3000.
 | `GEMINI_MODEL` | non | Modèle Gemini utilisé (par défaut `gemini-3.6-flash`). |
 | `GEMINI_MODELES_SECOURS` | non | Modèles essayés en alternance quand le principal est surchargé, séparés par des virgules (par défaut `gemini-2.5-flash` ; vide pour désactiver). |
 | `GEMINI_ESSAIS_ARRIERE_PLAN` | non | Nombre d'essais d'une analyse si Gemini est surchargé (par défaut 16, espacés jusqu'à 2 min : environ 15 min). |
+| `ANTHROPIC_API_KEY` | non | Clé de l'API Claude. Pour les audios longs, Claude rédige le document à partir de la transcription faite par Gemini. Sans clé, Gemini s'en charge. |
+| `CLAUDE_MODEL` | non | Modèle Claude utilisé (par défaut `claude-opus-5-5`). |
+| `DUREE_MORCEAU_MIN` | non | Au-delà de cette durée, l'audio est transcrit par morceaux de cette durée (par défaut 20 min). |
 | `CORS_ORIGIN` | non | Origines autorisées à appeler l'API depuis un autre site, séparées par des virgules. Par défaut, aucune. |
 | `TRUST_PROXY` | non | Nombre de proxys devant l'application (par défaut `1`, adapté à Render). |
 | `PORT` | non | Port d'écoute (par défaut `3000`). |

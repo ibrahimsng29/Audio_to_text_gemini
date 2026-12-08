@@ -942,7 +942,7 @@ function suivreAnalyse(item, avertissement = null) {
         }
         Object.assign(item, versItemHistorique(data));
         if (item.statut === STATUT_EN_COURS) {
-            if (item.etape) definirStatut(statut, item.etape, 'alerte');
+            if (item.etape) definirStatut(statut, item.etape, /surchargé/.test(item.etape) ? 'alerte' : undefined);
             else if (!avertissement) definirStatut(statut, messageAttente);
             minuterie = setTimeout(verifier, DELAI_SUIVI);
             return;

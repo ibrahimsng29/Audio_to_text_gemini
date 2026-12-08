@@ -5,7 +5,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import ffmpegPath from 'ffmpeg-static';
-import { convertirPourGemini, MIME_CONVERTI } from '../lib/audio.js';
+import { convertirPourGemini, decouperAudio, MIME_CONVERTI } from '../lib/audio.js';
 
 const dossier = fs.mkdtempSync(path.join(os.tmpdir(), 'audio-test-'));
 const fabriquer = (nom, args) => {
@@ -62,3 +62,14 @@ test('annulation → ffmpeg arrêté, promesse rejetée, pas de fichier laissé'
 });
 
 test.after(() => fs.rmSync(dossier, { recursive: true, force: true }));
+
+test('découpage d’un long MP3 en morceaux', async () => {
+    const mp3 = await convertirPourGemini(
+        fabriquer('long.wav', ['-f', 'lavfi', '-i', 'sine=duration=150', '-ac', '1', '-ar', '16000']), dossier);
+    const morceaux = await decouperAudio(mp3, dossier, 60);
+    assert.equal(morceaux.length, 3);   // 60 s + 60 s + 30 s
+    assert.match(infos(morceaux[0]), /Duration: 00:01:0/);
+    assert.match(infos(morceaux[2]), /Duration: 00:00:[23]/);
+    // un audio plus court que la durée d'un morceau reste en un seul morceau
+    assert.equal((await decouperAudio(mp3, dossier, 600)).length, 1);
+});
