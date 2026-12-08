@@ -30,10 +30,10 @@ L'application est servie sur http://localhost:3000.
 | `BREVO_API_KEY` | oui en production | Clé de l'API Brevo (e-mails de confirmation et envoi des PDF). En développement, sans Brevo, les liens de confirmation s'affichent dans la console. |
 | `EMAIL_USER` | oui en production | Adresse d'expédition, validée dans Brevo. |
 | `APP_URL` | non sur Render | Adresse publique du site, utilisée dans les liens des e-mails. Sur Render, `RENDER_EXTERNAL_URL` est fourni automatiquement. |
-| `GEMINI_MODEL` | non | Modèle Gemini utilisé (par défaut `gemini-3.6-flash`). |
-| `GEMINI_MODELES_SECOURS` | non | Modèles essayés en alternance quand le principal est surchargé, séparés par des virgules (par défaut `gemini-2.5-flash` ; vide pour désactiver). |
-| `GEMINI_ESSAIS_ARRIERE_PLAN` | non | Nombre d'essais d'une analyse si Gemini est surchargé (par défaut 16, espacés jusqu'à 2 min : environ 15 min). |
-| `DUREE_MORCEAU_MIN` | non | Au-delà de cette durée, l'audio est transcrit par morceaux de cette durée (par défaut 20 min). |
+| `GEMINI_MODELES_TRANSCRIPTION` | non | Modèles de transcription des segments, par priorité (défaut : `gemini-3.8-flash,gemini-3.5-transcribe,gemini-3.6-flash,gemini-3.5-flash-lite`). |
+| `GEMINI_MODELES_RENFORT` | non | Modèles de la seconde passe en mode haute précision (défaut : `gemini-3.5-transcribe,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite`). |
+| `GEMINI_MODELES_FUSION` | non | Modèles de fusion, de rédaction et de traduction (défaut : `gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite`). |
+| `ANALYSES_SIMULTANEES` | non | Analyses menées en même temps (défaut `1`, 5 au plus) ; les autres attendent dans la file. |
 | `CORS_ORIGIN` | non | Origines autorisées à appeler l'API depuis un autre site, séparées par des virgules. Par défaut, aucune. |
 | `TRUST_PROXY` | non | Nombre de proxys devant l'application (par défaut `1`, adapté à Render). |
 | `PORT` | non | Port d'écoute (par défaut `3000`). |
@@ -56,6 +56,9 @@ L'application est servie sur http://localhost:3000.
 | `public/app.css` | Styles de l'interface (thème « Orbe »), sans bibliothèque externe. |
 | `public/orbe.js` | Animation de l'orbe d'enregistrement (réagit au micro) et du ciel étoilé. |
 | `public/app.js` | Logique de l'interface. |
+| `lib/pipeline.js` | Pipeline d'analyse : compression, segments, API Files, transcription, fusion. |
+| `lib/orchestrateur.js` | Choix des modèles Gemini, bascule et pauses sur les erreurs 429 / 503. |
+| `lib/audio.js` | ffmpeg : conversion, durée, découpage avec chevauchement, horodatages. |
 | `lib/utils.js` | Fonctions utilitaires testées par `npm test`. |
 
 L'interface ne charge rien depuis un site tiers : les polices (Manrope, Unbounded) sont fournies par
@@ -79,15 +82,27 @@ avoir été confirmé, son mot de passe est invalidé au passage.
 
 ## Fonctionnement
 
-- **Audio** : le fichier est reçu dans `uploads/` (dossier temporaire), stocké dans MongoDB (GridFS, collection
-  `audios`), puis envoyé à Gemini. Avant l'envoi, il est converti en MP3 mono 16 kHz 24 kbit/s avec ffmpeg (paquet
-  `ffmpeg-static`, installé par `npm install`) : Gemini ne lit pas le WebM des enregistrements du navigateur, et une
-  heure d'audio ne pèse plus qu'environ 10 Mo. Le fichier converti part directement s'il fait moins de 15 Mo, sinon
-  via l'API Files de Gemini. L'audio d'origine reste stocké tel quel pour la réécoute.
-  Il survit donc aux redéploiements. Il n'est accessible qu'à son propriétaire (`GET /audio/:id`, avec jeton).
-  Taille maximale : 500 Mo par défaut (`TAILLE_MAX_FICHIER_MO`, 2 Go au plus, limite de Gemini). Attention à la
-  capacité de votre offre MongoDB (512 Mo sur l'offre gratuite d'Atlas) : un audio plus gros que l'espace restant
-  est analysé, mais pas sauvegardé.
+- **Envoi par morceaux** : la page envoie le fichier en morceaux de 8 Mo (`/api/uploads`). Après une coupure,
+  l'envoi reprend là où il s'était arrêté : un audio de 3 h n'est plus perdu sur une erreur réseau.
+- **Audio** : le fichier reçu est stocké dans MongoDB (GridFS, collection `audios`) pour la réécoute, puis analysé
+  par le pipeline (`lib/pipeline.js`) :
+  1. **compression** avec ffmpeg (paquet `ffmpeg-static`, installé par `npm install`, rien à installer sur Render) :
+     MP3 mono 16 kHz 32 kbit/s, environ 14 Mo par heure ;
+  2. **découpage** au-delà de 45 min : segments de 30 min qui se chevauchent de 15 s ;
+  3. **envoi par l'API Files** de Gemini (`ai.files.upload`, état `ACTIVE` attendu), transcription horodatée avec
+     les locuteurs, puis suppression du fichier chez Google ;
+  4. **fusion** : un seul document, sans les doublons des chevauchements, noms propres harmonisés, rédigé dans le
+     format choisi. Si la fusion échoue, la transcription assemblée est gardée.
+  Les fichiers temporaires sont toujours supprimés. Taille maximale : 500 Mo par défaut (`TAILLE_MAX_FICHIER_MO`,
+  2 Go au plus). Attention à la capacité de votre offre MongoDB (512 Mo sur l'offre gratuite d'Atlas) : un audio
+  plus gros que l'espace restant est analysé, mais pas sauvegardé.
+- **Modèles Gemini (plan gratuit)** : `lib/orchestrateur.js` essaie les modèles par ordre de priorité, chacun ayant
+  son propre quota. Sur une erreur 429 ou 503, il passe aussitôt au suivant et met le modèle saturé en pause
+  (délai indiqué par Google, sinon 5 s, 10 s, 20 s… jusqu'à 5 min). Quand tous sont en pause, il attend le premier
+  disponible (jusqu'à 20 min par étape). Au démarrage, `ai.models.list()` vérifie les identifiants : un modèle absent
+  pour la clé est remplacé par sa variante disponible ou ignoré. Les modèles 1.x et 2.x ne sont jamais utilisés.
+- **Fusion haute précision** (case à cocher) : chaque segment est transcrit par deux modèles différents, puis le
+  modèle de fusion compare les deux versions et les unifie. Plus fiable, mais deux fois plus de quota.
 - **Confirmation de l'adresse e-mail** : à l'inscription, un lien (valable 24 h) est envoyé. Tant qu'il n'est pas
   cliqué, la connexion est refusée et l'écran de connexion propose de renvoyer l'e-mail. Les comptes créés avant
   cette fonctionnalité doivent aussi confirmer leur adresse une fois.
@@ -101,12 +116,14 @@ avoir été confirmé, son mot de passe est invalidé au passage.
   changement de document, à la déconnexion et à la fermeture de l'onglet.
 - **Sauvegarde automatique de l'audio** : l'audio est stocké dès sa réception, avant l'analyse par Gemini (dans la
   limite du quota de stockage). Tant qu'il n'est pas analysé, il apparaît comme « Non analysé ».
-- **Analyse en arrière-plan** : une fois l'audio reçu et sauvegardé, le serveur répond tout de suite (202) et
-  analyse l'audio de son côté. La page suit l'avancement (`GET /historique/:id` toutes les 4 s) : l'analyse continue
-  même si la connexion est coupée ou la page fermée, et le suivi reprend au rechargement. Si Gemini est surchargé,
-  le serveur réessaie jusqu'à 6 fois. En cas d'échec, l'audio reste dans « Audios » avec le message d'erreur.
-  Une analyse interrompue par un redémarrage du serveur est signalée comme échouée, et peut être relancée.
-- **Annulation** : arrête l'analyse sur le serveur (`POST /historique/:id/annuler`) ; l'audio reste sauvegardé.
+- **Analyse en arrière-plan** : une fois l'audio reçu, le serveur crée une tâche (collection `jobs`) et répond tout
+  de suite (202, avec le `jobId`). La page suit la tâche (`GET /api/jobs/:jobId` toutes les 3 s) : statut
+  (`queued`, `compressing`, `uploading`, `transcribing`, `merging`, `completed`, `failed`), pourcentage et étape.
+  L'analyse continue si la connexion est coupée ou la page fermée, et le suivi reprend au rechargement. Les
+  analyses passent une par une (file d'attente). En cas d'échec, l'audio reste dans « Audios » avec le message
+  d'erreur. Au démarrage, les tâches interrompues par un redémarrage sont marquées comme échouées (elles peuvent être
+  relancées) et les fichiers temporaires restants sont supprimés.
+- **Annulation** : arrête l'analyse sur le serveur ; l'audio reste sauvegardé.
 
 ## Tests
 
@@ -125,9 +142,16 @@ npm test
 | GET | `/api/config` | Options de connexion proposées (`google` : vrai ou faux). |
 | GET | `/api/auth/google` | Redirige vers Google ; au retour (`/api/auth/google/callback`), ouvre la session ou redirige vers `/?google=erreur`, `annule`, `email`. |
 | GET | `/api/moi` | E-mail et espace de stockage utilisé. |
-| POST | `/transcrire` | Formulaire multipart : `audio`, `mode`, `titreSource`. Sauvegarde l'audio et lance l'analyse en arrière-plan (réponse 202). |
+| POST | `/api/uploads` | `{ taille, mime }` : commence un envoi par morceaux, renvoie `uploadId` et `tailleMorceau`. |
+| PUT | `/api/uploads/:uploadId` | Un morceau (`application/octet-stream`, en-tête `X-Offset`). 409 avec `recu` si la position est incorrecte. |
+| GET | `/api/uploads/:uploadId` | Octets déjà reçus (reprise après une coupure). |
+| POST | `/api/uploads/:uploadId/terminer` | `{ titre, mode, hautePrecision }` : sauvegarde l'audio et lance l'analyse (202, `jobId`). |
+| GET | `/api/jobs` | Tâches en cours de l'utilisateur. |
+| GET | `/api/jobs/:jobId` | Avancement d'une tâche (`status`, `progress`, `etape`, `erreur`) et, à la fin, la transcription. |
+| POST | `/api/jobs/:jobId/annuler` | Annule l'analyse en cours. |
+| POST | `/transcrire` | Envoi en une fois (multipart : `audio`, `mode`, `titreSource`, `hautePrecision`). Réponse 202 avec `jobId`. |
 | GET | `/historique?avant=<date ISO>` | 30 transcriptions par page, plus récentes d'abord. |
-| POST | `/historique/:id/analyser` | Lance l'analyse d'un audio déjà sauvegardé (réponse 202). JSON : `{ mode }`. |
+| POST | `/historique/:id/analyser` | Lance l'analyse d'un audio déjà sauvegardé (réponse 202 avec `jobId`). JSON : `{ mode, hautePrecision }`. |
 | GET | `/historique/:id` | État d'un enregistrement : `statut` (`en_cours`, `erreur` ou `null`), `erreur`, texte. |
 | POST | `/historique/:id/annuler` | Annule l'analyse en cours. |
 | PATCH | `/historique/:id` | Enregistre le texte modifié (appelé automatiquement par l'interface). |
