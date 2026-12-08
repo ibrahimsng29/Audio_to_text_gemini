@@ -17,7 +17,7 @@ import {
     MODES, LANGUES, MODELES_PDF, LIMITES,
     normaliserEmail, validerMotDePasse, analyserDestinataires, nettoyerTitre, validerTexte,
     extensionPourMime, estMimeAutorise, mimeDeBase,
-    estErreurTemporaire, delaiReessai, retirerEmojis, estMajoritairementArabe, corrigerNombresArabes,
+    estErreurTemporaire, delaiReessai, delaiReessaiPatient, estModeleIntrouvable, retirerEmojis, estMajoritairementArabe, corrigerNombresArabes,
     cleQuotaDuJour, hacherJeton, entierEnv, formaterTaille,
     lireCookie, decoderJwt, profilGoogleValide
 } from './lib/utils.js';
@@ -88,6 +88,13 @@ const DUREE_VALIDITE_LIEN = 24 * 60 * 60 * 1000;       // lien de vérification 
 const DELAI_RENVOI_EMAIL = 2 * 60 * 1000;              // 1 e-mail de vérification / 2 min / compte
 
 const MODELE_GEMINI = process.env.GEMINI_MODEL || 'gemini-3.6-flash';
+// Modèles de secours, essayés en alternance avec le principal quand il est surchargé
+// (liste séparée par des virgules ; GEMINI_MODELES_SECOURS= vide pour désactiver).
+const MODELES_SECOURS = (process.env.GEMINI_MODELES_SECOURS ?? 'gemini-2.5-flash')
+    .split(',').map(m => m.trim()).filter(m => m && m !== MODELE_GEMINI);
+// Essais d'une analyse en arrière-plan (modèles principal et de secours confondus), espacés de
+// 15 s, 30 s, 1 min puis 2 min : environ 15 min d'attente au total avant d'abandonner.
+const ESSAIS_ARRIERE_PLAN = Math.min(Math.max(entierEnv(process.env.GEMINI_ESSAIS_ARRIERE_PLAN, 16), 1), 40);
 // Au-delà de cette taille, l'audio passe par l'API Files de Gemini (les données
 // intégrées à la requête sont limitées à environ 20 Mo au total).
 const SEUIL_INLINE = 15 * 1024 * 1024;
@@ -134,7 +141,7 @@ mongoose.connect(process.env.MONGO_URI)
         // Les analyses en cours avant un redémarrage sont perdues : on le signale (l'audio, lui, est gardé).
         const { modifiedCount } = await Transcription.updateMany(
             { statut: STATUT_EN_COURS },
-            { statut: STATUT_ERREUR, erreurAnalyse: "Analyse interrompue par un redémarrage du serveur. Relancez-la." }
+            { $set: { statut: STATUT_ERREUR, erreurAnalyse: "Analyse interrompue par un redémarrage du serveur. Relancez-la." }, $unset: { etapeAnalyse: 1 } }
         );
         if (modifiedCount) console.log(`${modifiedCount} analyse(s) interrompue(s) par le redémarrage.`);
     })
@@ -200,6 +207,7 @@ const transcriptionSchema = new mongoose.Schema({
     statut: String,
     erreurAnalyse: String,
     modeDemande: String,     // format demandé pendant l'analyse
+    etapeAnalyse: String,    // message d'attente (ex. Gemini surchargé, prochain essai dans 2 min)
     // Anciens champs (enregistrements créés avant GridFS)
     audioUrl: String,
     audioPath: String,
@@ -314,18 +322,46 @@ function attendre(ms, signal) {
     });
 }
 
-async function appelerGeminiAvecReessai(contents, { signal, maxTentatives = 4 } = {}) {
+// Modèles de secours refusés par l'API (inexistants ou non disponibles pour cette clé)
+const modelesIndisponibles = new Set();
+
+/**
+ * Appelle Gemini et réessaie en cas de surcharge (503, 429…).
+ * Avec `patient` (analyse en arrière-plan), les essais sont espacés de plusieurs minutes et
+ * alternent entre le modèle principal et les modèles de secours.
+ * `surReessai({ delai, tentative, maxTentatives })` est appelé avant chaque attente.
+ */
+async function appelerGeminiAvecReessai(contents, { signal, maxTentatives = 4, patient = false, surReessai } = {}) {
+    let essaiModele = 0;
     for (let tentative = 0; ; tentative++) {
+        const modeles = [MODELE_GEMINI, ...(patient ? MODELES_SECOURS.filter(m => !modelesIndisponibles.has(m)) : [])];
+        const modele = modeles[essaiModele++ % modeles.length];
         try {
-            return await ai.models.generateContent({
-                model: MODELE_GEMINI,
+            const reponse = await ai.models.generateContent({
+                model: modele,
                 contents,
                 config: signal ? { abortSignal: signal } : undefined
             });
+            if (modele !== MODELE_GEMINI) console.log(`Analyse réussie avec le modèle de secours ${modele}.`);
+            return reponse;
         } catch (erreur) {
-            if (signal?.aborted || !estErreurTemporaire(erreur) || tentative + 1 >= maxTentatives) throw erreur;
-            const delai = delaiReessai(tentative);
-            console.log(`Gemini indisponible (${erreur.status || 'erreur temporaire'}). Nouvel essai dans ${Math.round(delai / 1000)} s...`);
+            if (signal?.aborted) throw erreur;
+            if (modele !== MODELE_GEMINI && estModeleIntrouvable(erreur)) {
+                // Modèle de secours inutilisable : on l'écarte sans compter l'essai.
+                console.warn(`Modèle de secours ${modele} indisponible, il est écarté : ${erreur.message}`);
+                modelesIndisponibles.add(modele);
+                tentative--;
+                continue;
+            }
+            if (!estErreurTemporaire(erreur) || tentative + 1 >= maxTentatives) throw erreur;
+            // Un autre modèle est disponible : on l'essaie tout de suite, sans attendre.
+            if (modeles.length > 1 && essaiModele % modeles.length !== 0) {
+                console.log(`Gemini ${modele} indisponible (${erreur.status || 'erreur temporaire'}). Essai avec ${modeles[essaiModele % modeles.length]}...`);
+                continue;
+            }
+            const delai = patient ? delaiReessaiPatient(tentative) : delaiReessai(tentative);
+            console.log(`Gemini indisponible (${erreur.status || 'erreur temporaire'}). Nouvel essai dans ${Math.round(delai / 1000)} s (essai ${tentative + 2}/${maxTentatives})...`);
+            await surReessai?.({ delai, tentative: tentative + 2, maxTentatives });
             await attendre(delai, signal);
         }
     }
@@ -349,7 +385,7 @@ async function televerserVersGemini(chemin, mimeType, signal) {
 }
 
 function messageErreurGemini(erreur) {
-    if (estErreurTemporaire(erreur)) return "Le service Gemini est surchargé. Réessayez dans quelques minutes.";
+    if (estErreurTemporaire(erreur)) return "Le service Gemini est resté surchargé malgré plusieurs essais. Réessayez plus tard.";
     return "L'analyse par Gemini a échoué. Vérifiez que le fichier contient bien de l'audio.";
 }
 
@@ -635,7 +671,7 @@ class ErreurClient extends Error {
  * Analyse un fichier audio du disque avec Gemini et renvoie le texte produit.
  * Réserve une analyse du plafond journalier (rendue en cas d'échec).
  */
-async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxTentatives }) {
+async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxTentatives, patient, surReessai }) {
     const annulerQuota = await reserverQuota('analyses');
     if (!annulerQuota) throw new ErreurClient(429, "Le site a atteint sa limite quotidienne d'analyses. Réessayez demain.");
 
@@ -659,7 +695,7 @@ async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxT
             const audioBase64 = (await fs.promises.readFile(chemin)).toString('base64');
             partieAudio = { inlineData: { mimeType, data: audioBase64 } };
         }
-        const response = await appelerGeminiAvecReessai([partieAudio, { text: MODES[mode] }], { signal, maxTentatives });
+        const response = await appelerGeminiAvecReessai([partieAudio, { text: MODES[mode] }], { signal, maxTentatives, patient, surReessai });
         return response?.text || "Aucune transcription générée.";
     } catch (erreur) {
         await annulerQuota();
@@ -702,11 +738,23 @@ function lancerAnalyseEnArrierePlan({ id, userId, mode, preparer }) {
         let fichier = null;
         try {
             fichier = await preparer();
-            const texte = await analyserAvecGemini({ ...fichier, mode, signal: controleur.signal, maxTentatives: 6 });
+            // Gemini surchargé : la page affiche quand aura lieu le prochain essai.
+            const surReessai = ({ delai, tentative, maxTentatives }) => {
+                const minutes = Math.max(1, Math.round(delai / 60000));
+                const quand = delai < 60000 ? `${Math.round(delai / 1000)} s` : `${minutes} min`;
+                return Transcription.updateOne(
+                    { _id: id, userId, statut: STATUT_EN_COURS },
+                    { etapeAnalyse: `Gemini est surchargé. Nouvel essai automatique dans ${quand} (essai ${tentative} sur ${maxTentatives}). Vous pouvez quitter la page.` }
+                ).catch(() => {});
+            };
+            const texte = await analyserAvecGemini({
+                ...fichier, mode, signal: controleur.signal,
+                maxTentatives: ESSAIS_ARRIERE_PLAN, patient: true, surReessai
+            });
             if (controleur.signal.aborted) return;
             await Transcription.updateOne(
                 { _id: id, userId, statut: STATUT_EN_COURS },
-                { $set: { texte, mode }, $unset: { statut: 1, erreurAnalyse: 1, modeDemande: 1 } }
+                { $set: { texte, mode }, $unset: { statut: 1, erreurAnalyse: 1, modeDemande: 1, etapeAnalyse: 1 } }
             );
         } catch (erreur) {
             if (controleur.signal.aborted) return;
@@ -716,7 +764,7 @@ function lancerAnalyseEnArrierePlan({ id, userId, mode, preparer }) {
             else console.error("Erreur pendant l'analyse :", erreur);
             await Transcription.updateOne(
                 { _id: id, userId, statut: STATUT_EN_COURS },
-                { statut: STATUT_ERREUR, erreurAnalyse: message }
+                { $set: { statut: STATUT_ERREUR, erreurAnalyse: message }, $unset: { etapeAnalyse: 1 } }
             ).catch(err => console.error("Impossible d'enregistrer l'échec de l'analyse :", err.message));
         } finally {
             analysesEnCours.delete(String(id));
@@ -789,7 +837,7 @@ app.post('/historique/:id/analyser', verifierToken, limiteTranscription, async (
 
         const t = await Transcription.findOneAndUpdate(
             { _id: req.params.id, userId: req.user.id, audioFileId: { $ne: null }, statut: { $ne: STATUT_EN_COURS } },
-            { $set: { statut: STATUT_EN_COURS, modeDemande: mode }, $unset: { erreurAnalyse: 1 } },
+            { $set: { statut: STATUT_EN_COURS, modeDemande: mode }, $unset: { erreurAnalyse: 1, etapeAnalyse: 1 } },
             { returnDocument: 'after' }
         ).lean();
         if (!t) {
@@ -812,7 +860,7 @@ app.post('/historique/:id/annuler', verifierToken, async (req, res, next) => {
         if (!idValide(req.params.id)) return res.status(400).json({ success: false, error: "Identifiant invalide." });
         const t = await Transcription.findOneAndUpdate(
             { _id: req.params.id, userId: req.user.id, statut: STATUT_EN_COURS },
-            { $unset: { statut: 1, erreurAnalyse: 1, modeDemande: 1 } },
+            { $unset: { statut: 1, erreurAnalyse: 1, modeDemande: 1, etapeAnalyse: 1 } },
             { returnDocument: 'after' }
         ).lean();
         if (!t) return res.status(404).json({ success: false, error: "Aucune analyse en cours pour cet enregistrement." });
@@ -840,7 +888,8 @@ function formaterTranscription(t) {
         aAudio: Boolean(t.audioFileId || t.audioPath),
         statut: t.statut || null,
         erreur: t.erreurAnalyse || null,
-        modeDemande: t.modeDemande || null
+        modeDemande: t.modeDemande || null,
+        etape: t.etapeAnalyse || null
     };
 }
 

@@ -83,7 +83,8 @@ function versItemHistorique(item) {
         aAudio: Boolean(item.aAudio),
         statut: item.statut || null,       // 'en_cours' pendant l'analyse, 'erreur' si elle a échoué
         erreur: item.erreur || null,
-        modeDemande: item.modeDemande || null
+        modeDemande: item.modeDemande || null,
+        etape: item.etape || null           // message d'attente du serveur (ex. Gemini surchargé)
     };
 }
 
@@ -941,7 +942,8 @@ function suivreAnalyse(item, avertissement = null) {
         }
         Object.assign(item, versItemHistorique(data));
         if (item.statut === STATUT_EN_COURS) {
-            if (!avertissement) definirStatut(statut, messageAttente);
+            if (item.etape) definirStatut(statut, item.etape, 'alerte');
+            else if (!avertissement) definirStatut(statut, messageAttente);
             minuterie = setTimeout(verifier, DELAI_SUIVI);
             return;
         }
