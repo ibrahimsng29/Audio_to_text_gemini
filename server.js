@@ -2,7 +2,6 @@ import express from 'express';
 import multer from 'multer';
 import cors from 'cors';
 import { GoogleGenAI, createPartFromUri } from '@google/genai';
-import Anthropic from '@anthropic-ai/sdk';
 import 'dotenv/config';
 import PDFDocument from 'pdfkit';
 import fs from 'fs';
@@ -279,10 +278,6 @@ const upload = multer({
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-// Claude (facultatif, avec ANTHROPIC_API_KEY) rédige le document à partir de la transcription
-// des audios longs. Sans clé, c'est Gemini qui s'en charge.
-const anthropic = process.env.ANTHROPIC_API_KEY ? new Anthropic() : null;
-const MODELE_CLAUDE = process.env.CLAUDE_MODEL || 'claude-opus-5-5';
 // Au-delà de cette durée, l'audio est transcrit par morceaux de cette durée (en minutes).
 const DUREE_MORCEAU = Math.min(Math.max(entierEnv(process.env.DUREE_MORCEAU_MIN, 20), 5), 60) * 60;
 
@@ -725,7 +720,7 @@ async function analyserAvecGemini({ chemin, taille, mimeType, mode, signal, maxT
 
 /**
  * Audio long : Gemini transcrit chaque morceau (requêtes plus petites, moins souvent refusées
- * quand il est surchargé), puis Claude — ou Gemini sans clé Claude — rédige le format demandé
+ * quand il est surchargé), puis Gemini rédige le format demandé
  * à partir de la transcription complète. Si cette dernière étape échoue, la transcription
  * complète est gardée plutôt que perdue.
  */
@@ -747,17 +742,9 @@ async function analyserParMorceaux({ morceaux, mode, signal, maxTentatives, pati
     if (!transcription) return { texte: "Aucune transcription générée.", mode };
     if (mode === 'brut') return { texte: transcription, mode };
 
-    await surEtape?.(anthropic ? "Rédaction du document par Claude…" : "Rédaction du document…");
+    await surEtape?.("Rédaction du document à partir de la transcription…");
     const consigne = MODES[mode].replace(/cet audio/g, 'cet enregistrement');
     const requete = `Voici la transcription complète d'un enregistrement audio, entre les balises <transcription>.\n\n${consigne}\n\n<transcription>\n${transcription}\n</transcription>`;
-    if (anthropic) {
-        try {
-            return { texte: await redigerAvecClaude(requete, signal), mode };
-        } catch (erreur) {
-            if (signal?.aborted) throw erreur;
-            console.error("Claude indisponible, rédaction par Gemini :", erreur.message);
-        }
-    }
     try {
         const reponse = await appelerGeminiAvecReessai([{ text: requete }], { signal, maxTentatives, patient, surReessai });
         if (reponse?.text) return { texte: reponse.text, mode };
@@ -766,25 +753,6 @@ async function analyserParMorceaux({ morceaux, mode, signal, maxTentatives, pati
         console.error("Rédaction impossible, la transcription complète est gardée :", erreur.message);
     }
     return { texte: transcription, mode: 'brut' };
-}
-
-/** Fait rédiger un texte par Claude (réponse en continu : un long document peut prendre plusieurs minutes). */
-async function redigerAvecClaude(requete, signal) {
-    // Si Claude refuse la demande, l'API la relance d'elle-même sur un autre modèle Claude.
-    const avecSecours = /^claude-(opus-5|fable-5|sonnet-5-5)/.test(MODELE_CLAUDE);
-    const flux = anthropic.beta.messages.stream({
-        model: MODELE_CLAUDE,
-        max_tokens: 64000,
-        output_config: { effort: 'medium' },
-        ...(avecSecours ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' } : {}),
-        messages: [{ role: 'user', content: requete }]
-    }, { signal });
-    const message = await flux.finalMessage();
-    if (message.stop_reason === 'refusal') throw new Error("Claude a refusé de traiter ce texte.");
-    const texte = message.content.filter(bloc => bloc.type === 'text').map(bloc => bloc.text).join('').trim();
-    if (!texte) throw new Error("Claude n'a renvoyé aucun texte.");
-    if (message.stop_reason === 'max_tokens') console.warn("Réponse de Claude tronquée (limite de longueur atteinte).");
-    return texte;
 }
 
 /** Message d'erreur si l'audio ne rentre pas dans l'espace de l'utilisateur ou du site, sinon null. */
