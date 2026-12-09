@@ -2,7 +2,7 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="color-scheme" content="dark">
     <title>Gemini Audio</title>
     <link rel="stylesheet" href="/app.css">
@@ -328,17 +328,23 @@
 
         <!-- Navigation mobile -->
         <nav class="nav-mobile mobile-seulement" aria-label="Navigation principale">
-            <button id="navEnregistrer" class="nav-item actif">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-                Studio
-            </button>
             <button id="navHistorique" class="nav-item" aria-controls="sidebar">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-                Bibliothèque
+                <span class="nav-item-icone">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V5a2 2 0 0 1 2-2h12v16H6.5a2.5 2.5 0 0 0 0 5H18"/><path d="M8 7h6"/></svg>
+                    <span id="navCompteBibliotheque" class="nav-badge"></span>
+                </span>
+                <span class="nav-item-libelle">Bibliothèque</span>
+            </button>
+            <button id="navEnregistrer" class="nav-item nav-item-central actif">
+                <span class="nav-orbe">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+                    <span id="navPointAnalyse" class="nav-point-analyse" hidden></span>
+                </span>
+                <span class="nav-item-libelle">Studio</span>
             </button>
             <button id="navCompte" class="nav-item">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
-                Compte
+                <span class="nav-item-icone"><span class="nav-avatar"><span id="nav-avatar-lettre">U</span></span></span>
+                <span class="nav-item-libelle">Compte</span>
             </button>
         </nav>
     </div>
