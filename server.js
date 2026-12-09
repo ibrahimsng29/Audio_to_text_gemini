@@ -690,9 +690,11 @@ app.post('/api/auth/google/session', limiteAuth, async (req, res, next) => {
 // Informations du compte connecté (dont l'espace de stockage utilisé)
 app.get('/api/moi', verifierToken, async (req, res, next) => {
     try {
+        const compte = await User.findById(req.user.id).select('googleId').lean();
         res.json({
             success: true,
             email: req.user.email,
+            google: Boolean(compte?.googleId), // affiche le badge « Compte Google » dans le menu
             stockage: { utilise: await espaceUtilise(req.user.id), maximum: STOCKAGE_MAX_UTILISATEUR }
         });
     } catch (error) {
