@@ -296,6 +296,7 @@ function demarrerApplication() {
     $('profil-email').textContent = email;
     $('avatar-lettre').textContent = email.charAt(0).toUpperCase();
     $('menu-avatar-lettre').textContent = email.charAt(0).toUpperCase();
+    $('nav-avatar-lettre').textContent = email.charAt(0).toUpperCase();
     $('profil-email').title = email;
     $('badgeGoogle').hidden = true;
 
@@ -327,6 +328,7 @@ function reinitialiserEspaceTravail() {
     definirSidebar(false);
     document.querySelectorAll('.stockage').forEach(el => { el.hidden = true; });
     $('indicateurAnalyse').hidden = true;
+    $('navPointAnalyse').hidden = true;
     mettreAJourAffichageHistorique();
 }
 
@@ -769,6 +771,7 @@ function annulerPipeline() {
 function verrouillerEnvoi(verrouiller) {
     window.Orbe?.analyse(verrouiller);
     $('indicateurAnalyse').hidden = !verrouiller;   // rappel dans la barre du haut
+    $('navPointAnalyse').hidden = !verrouiller;      // et sur le bouton Studio (mobile)
     $('zoneDepot').classList.toggle('desactive', verrouiller);
     $('inputFileAudio').disabled = verrouiller;
     if (!mediaRecorder || mediaRecorder.state === 'inactive') $('btnEnregistrer').disabled = verrouiller;
@@ -1404,7 +1407,9 @@ function mettreAJourAffichageHistorique() {
     document.querySelector('.onglet[data-filtre="audios"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(i => i.aAudio).length);
 
     const total = historiqueTranscriptions.length;
-    $('compteBibliotheque').textContent = total > 0 ? `${total}${historiqueEncorePlus ? '+' : ''}` : '';
+    const totalTexte = total > 0 ? `${total}${historiqueEncorePlus ? '+' : ''}` : '';
+    $('compteBibliotheque').textContent = totalTexte;
+    $('navCompteBibliotheque').textContent = total > 99 ? '99+' : totalTexte;
     $('sidebarSousTitre').textContent = total === 0 ? "Vos enregistrements apparaîtront ici"
         : `${total}${historiqueEncorePlus ? '+' : ''} enregistrement${total > 1 ? 's' : ''}`;
 
