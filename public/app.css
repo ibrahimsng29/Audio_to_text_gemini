@@ -252,19 +252,61 @@ a.btn { text-decoration: none; }
     position: sticky; top: 0; z-index: 30; height: var(--hauteur-topbar);
     display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 16px; padding: 0 28px;
     background: linear-gradient(180deg, rgba(10, 7, 20, 0.85), rgba(10, 7, 20, 0));
+    border-bottom: 1px solid transparent;
+    transition: background 0.25s, border-color 0.25s, box-shadow 0.25s;
 }
+/* Dès que la page défile : verre dépoli, bordure et liseré lumineux */
+.topbar.defilee {
+    background: rgba(12, 8, 26, 0.72);
+    backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border-bottom-color: var(--bord); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.topbar::after {
+    content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 201, 138, 0.5), rgba(182, 156, 255, 0.5), transparent);
+    opacity: 0; transition: opacity 0.25s;
+}
+.topbar.defilee::after { opacity: 1; }
+.topbar .logo-icone { animation: logo-lueur 5s ease-in-out infinite; }
+@keyframes logo-lueur { 50% { box-shadow: 0 0 26px rgba(182, 156, 255, 0.65); } }
+
 .nav-studio {
-    display: flex; gap: 4px; padding: 4px; border-radius: 999px;
+    position: relative; display: flex; gap: 4px; padding: 4px; border-radius: 999px;
     background: rgba(20, 14, 38, 0.7); border: 1px solid var(--bord);
     backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 .nav-studio-el {
-    height: 34px; padding: 0 16px; border-radius: 999px; border: 0; background: none;
-    color: var(--discret); font-size: 13px; font-weight: 500;
+    display: inline-flex; align-items: center; gap: 7px;
+    height: 36px; padding: 0 16px; border-radius: 999px; border: 0; background: none;
+    color: var(--discret); font-size: 13px; font-weight: 600; transition: background 0.2s, color 0.2s, box-shadow 0.2s;
 }
-.nav-studio-el:hover { color: var(--texte); }
-.nav-studio-el.actif { background: rgba(255, 255, 255, 0.1); color: var(--texte); font-weight: 600; }
-.topbar-droite { justify-self: end; display: flex; align-items: center; gap: 16px; }
+.nav-studio-el:hover { color: var(--texte); background: rgba(255, 255, 255, 0.05); }
+.nav-studio-el.actif {
+    background: linear-gradient(90deg, rgba(255, 201, 138, 0.18), rgba(182, 156, 255, 0.18)); color: var(--texte);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10), 0 4px 16px rgba(182, 156, 255, 0.15);
+}
+.nav-studio-el.actif svg { color: var(--or); }
+.nav-compte {
+    min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px; display: inline-grid; place-items: center;
+    background: rgba(255, 255, 255, 0.08); color: var(--texte-2); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.nav-compte:empty { display: none; }
+.topbar-droite { justify-self: end; display: flex; align-items: center; gap: 12px; }
+
+/* Rappel d'une analyse en cours */
+.indicateur-analyse {
+    display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px;
+    border: 1px solid rgba(182, 156, 255, 0.35); background: rgba(182, 156, 255, 0.12);
+    color: var(--lilas); font-size: 12px; font-weight: 700; white-space: nowrap;
+    animation: panneau-ouverture 0.25s ease-out;
+}
+.indicateur-analyse:hover { background: rgba(182, 156, 255, 0.2); }
+.indicateur-point {
+    width: 8px; height: 8px; border-radius: 50%; background: var(--lilas);
+    box-shadow: 0 0 0 0 rgba(182, 156, 255, 0.6); animation: onde 1.6s ease-out infinite;
+}
+@keyframes onde { to { box-shadow: 0 0 0 8px rgba(182, 156, 255, 0); } }
 
 .recherche {
     display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 14px;
@@ -274,6 +316,14 @@ a.btn { text-decoration: none; }
 .recherche:focus-within { border-color: var(--lilas); }
 
 .stockage { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; font-size: 12px; color: var(--discret); }
+/* Stockage dans la barre du haut : pastille compacte */
+.stockage-barre {
+    flex-direction: row; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 999px;
+    background: rgba(20, 14, 38, 0.6); border: 1px solid var(--bord); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.stockage-barre svg { flex: none; color: var(--discret); }
+.stockage-barre .stockage-texte { color: var(--texte-2); font-weight: 600; }
+.stockage-barre .jauge { width: 56px; height: 5px; }
 .jauge { width: 120px; height: 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.1); overflow: hidden; display: block; }
 .jauge-remplie { display: block; height: 100%; width: 0; background: var(--degrade); transition: width 0.3s; }
 .jauge-remplie.moyen { background: var(--alerte); }
@@ -281,10 +331,14 @@ a.btn { text-decoration: none; }
 
 .compte { position: relative; }
 .avatar {
-    width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--bord-2);
-    background: var(--surface-2); color: var(--texte); font-weight: 700;
+    width: 40px; height: 40px; border-radius: 50%; border: 0; padding: 2px;
+    background: var(--degrade-long); color: var(--texte); font-family: var(--police-titre); font-weight: 700;
+    box-shadow: 0 0 16px rgba(182, 156, 255, 0.25); transition: box-shadow 0.2s, transform 0.2s;
 }
-.avatar:hover { border-color: var(--or); }
+.avatar #avatar-lettre {
+    display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--fond);
+}
+.avatar:hover, .avatar[aria-expanded="true"] { box-shadow: 0 0 24px rgba(255, 201, 138, 0.5); transform: scale(1.04); }
 .menu-compte {
     position: absolute; right: 0; top: calc(100% + 12px); width: 310px; z-index: 40;
     background:
@@ -708,6 +762,8 @@ a.btn { text-decoration: none; }
         display: flex; justify-content: space-between; padding: 0 16px;
         background: rgba(10, 7, 20, 0.9);
     }
+    .topbar-droite { gap: 8px; }
+    .indicateur-analyse { height: 32px; padding: 0 11px; font-size: 11px; }
     .principal { padding: 8px 16px 108px; gap: 20px; }
 
     .historique-suppr { opacity: 1; }

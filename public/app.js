@@ -326,6 +326,7 @@ function reinitialiserEspaceTravail() {
     fermerMenuCompte();
     definirSidebar(false);
     document.querySelectorAll('.stockage').forEach(el => { el.hidden = true; });
+    $('indicateurAnalyse').hidden = true;
     mettreAJourAffichageHistorique();
 }
 
@@ -413,7 +414,7 @@ async function actualiserStockage() {
                 pourcentTexte.textContent = `${pourcent} %`;
                 bloc.querySelector('.stockage-texte').textContent = `${taille(utilise)} utilisés sur ${taille(maximum)}`;
             } else {
-                bloc.querySelector('.stockage-texte').textContent = `Stockage ${taille(utilise)} / ${taille(maximum)}`;
+                bloc.querySelector('.stockage-texte').textContent = `${taille(utilise)} / ${taille(maximum)}`;
             }
             const barre = bloc.querySelector('.jauge-remplie');
             barre.style.width = pourcent + '%';
@@ -767,6 +768,7 @@ function annulerPipeline() {
 
 function verrouillerEnvoi(verrouiller) {
     window.Orbe?.analyse(verrouiller);
+    $('indicateurAnalyse').hidden = !verrouiller;   // rappel dans la barre du haut
     $('zoneDepot').classList.toggle('desactive', verrouiller);
     $('inputFileAudio').disabled = verrouiller;
     if (!mediaRecorder || mediaRecorder.state === 'inactive') $('btnEnregistrer').disabled = verrouiller;
@@ -1402,6 +1404,7 @@ function mettreAJourAffichageHistorique() {
     document.querySelector('.onglet[data-filtre="audios"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(i => i.aAudio).length);
 
     const total = historiqueTranscriptions.length;
+    $('compteBibliotheque').textContent = total > 0 ? `${total}${historiqueEncorePlus ? '+' : ''}` : '';
     $('sidebarSousTitre').textContent = total === 0 ? "Vos enregistrements apparaîtront ici"
         : `${total}${historiqueEncorePlus ? '+' : ''} enregistrement${total > 1 ? 's' : ''}`;
 
@@ -1524,6 +1527,14 @@ function brancherEvenements() {
     // Navigation
     $('btnToggleSidebar').addEventListener('click', () => definirSidebar(!$('sidebar').classList.contains('ouverte')));
     $('btnStudio').addEventListener('click', () => definirSidebar(false));
+    $('indicateurAnalyse').addEventListener('click', () => {
+        definirSidebar(false);
+        $('document').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    // Barre du haut : fond givré dès que la page défile
+    const majBarre = () => document.querySelector('.topbar').classList.toggle('defilee', window.scrollY > 8);
+    window.addEventListener('scroll', majBarre, { passive: true });
+    majBarre();
     $('btnFermerSidebar').addEventListener('click', () => {
         definirSidebar(false);
         (estMobile() ? $('navHistorique') : $('btnToggleSidebar')).focus();
