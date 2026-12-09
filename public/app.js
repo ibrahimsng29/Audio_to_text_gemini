@@ -297,6 +297,7 @@ function demarrerApplication() {
     $('avatar-lettre').textContent = email.charAt(0).toUpperCase();
     $('menu-avatar-lettre').textContent = email.charAt(0).toUpperCase();
     $('nav-avatar-lettre').textContent = email.charAt(0).toUpperCase();
+    afficherDestinataires();   // « M'ajouter » propose l'adresse du compte
     $('profil-email').title = email;
     $('badgeGoogle').hidden = true;
 
@@ -320,6 +321,8 @@ function reinitialiserEspaceTravail() {
     choisirFiltreBibliotheque('documents');
     $('inputRechercheMobile').value = '';
     $('inputEmail').value = '';
+    destinatairesPdf = [];
+    afficherDestinataires();
     $('inputFileAudio').value = '';
     viderDocument();
     definirStatut(statut, '');
@@ -1249,25 +1252,82 @@ function basculerPanneauPdf() {
     if (!panneau.hidden) $('inputEmail').focus();
 }
 
+// Destinataires du PDF, affichés en pastilles
+const MAX_DESTINATAIRES = 5;
+const REGEX_EMAIL_SIMPLE = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]{2,}$/;
+let destinatairesPdf = [];
+
+function afficherDestinataires() {
+    const zone = $('zoneDestinataires');
+    zone.querySelectorAll('.destinataire').forEach(el => el.remove());
+    const saisie = $('inputEmail');
+    destinatairesPdf.forEach((email, i) => {
+        const puce = element('span', 'destinataire' + (REGEX_EMAIL_SIMPLE.test(email) ? '' : ' invalide'));
+        puce.appendChild(element('span', 'destinataire-texte', email));
+        const retirer = element('button', 'destinataire-retirer');
+        retirer.type = 'button';
+        retirer.setAttribute('aria-label', `Retirer ${email}`);
+        retirer.appendChild(icone(['M6 6l12 12M18 6 6 18'], 12));
+        retirer.addEventListener('click', () => { destinatairesPdf.splice(i, 1); afficherDestinataires(); saisie.focus(); });
+        puce.appendChild(retirer);
+        zone.insertBefore(puce, saisie);
+    });
+    const plein = destinatairesPdf.length >= MAX_DESTINATAIRES;
+    saisie.placeholder = destinatairesPdf.length ? (plein ? '' : 'Ajouter une adresse') : 'nom@exemple.fr';
+    $('pdfCompteur').textContent = `${destinatairesPdf.length} / ${MAX_DESTINATAIRES}`;
+    $('pdfCompteur').classList.toggle('plein', plein);
+    const moi = (localStorage.getItem('gemini_email') || '').toLowerCase();
+    $('btnAjouterMoi').hidden = !moi || plein || destinatairesPdf.includes(moi);
+}
+
+/** Transforme le texte saisi en pastilles ; renvoie false si la limite est dépassée. */
+function validerSaisieDestinataires() {
+    const saisie = $('inputEmail');
+    const nouveaux = saisie.value.split(/[,;\s]+/).map(e => e.trim().toLowerCase()).filter(Boolean);
+    let depasse = false;
+    for (const email of nouveaux) {
+        if (destinatairesPdf.includes(email)) continue;
+        if (destinatairesPdf.length >= MAX_DESTINATAIRES) { depasse = true; break; }
+        destinatairesPdf.push(email);
+    }
+    saisie.value = '';
+    afficherDestinataires();
+    if (depasse) definirStatut($('statutEmail'), `${MAX_DESTINATAIRES} destinataires au maximum.`, 'erreur');
+    return !depasse;
+}
+
+function ajouterMoi() {
+    $('inputEmail').value = localStorage.getItem('gemini_email') || '';
+    validerSaisieDestinataires();
+    $('inputEmail').focus();
+}
+
+function modelePdfChoisi() {
+    return document.querySelector('input[name="modelePdf"]:checked')?.value || 'classique';
+}
+
 async function envoyerPdf() {
-    const email = $('inputEmail').value.trim();
+    validerSaisieDestinataires();
     const texte = texteResultat();
     const statutEmail = $('statutEmail');
 
-    if (!email) return definirStatut(statutEmail, "Saisissez au moins une adresse e-mail.", 'erreur');
+    if (destinatairesPdf.length === 0) return definirStatut(statutEmail, "Ajoutez au moins une adresse e-mail.", 'erreur');
+    const invalide = destinatairesPdf.find(e => !REGEX_EMAIL_SIMPLE.test(e));
+    if (invalide) return definirStatut(statutEmail, `Adresse invalide : ${invalide}`, 'erreur');
     if (!texte) return definirStatut(statutEmail, "Aucun texte à envoyer.", 'erreur');
 
-    definirStatut(statutEmail, "Envoi du PDF…", 'info');
+    definirStatut(statutEmail, "Mise en page et envoi du PDF…", 'info');
     const btn = $('btnEnvoyerEmail');
     btn.disabled = true;
+    btn.classList.add('chargement');
     try {
         const data = await appelApi('/envoyer-pdf', {
             method: 'POST',
             body: JSON.stringify({
-                emailDestinataire: email,
+                emailDestinataire: destinatairesPdf.join(', '),
                 texteAAfficher: texte,
                 titreSource: titreActuel,
-                modePdf: $('selectModelePdf').value
+                modePdf: modelePdfChoisi()
             })
         });
         if (data.success) definirStatut(statutEmail, data.message || "PDF envoyé.", 'succes');
@@ -1276,6 +1336,7 @@ async function envoyerPdf() {
         if (token()) definirStatut(statutEmail, "Erreur réseau.", 'erreur');
     } finally {
         btn.disabled = false;
+        btn.classList.remove('chargement');
     }
 }
 
@@ -1613,7 +1674,33 @@ function brancherEvenements() {
     $('btnTexteOriginal').addEventListener('click', revenirTexteOriginal);
     $('btnOuvrirPdf').addEventListener('click', basculerPanneauPdf);
     $('btnEnvoyerEmail').addEventListener('click', envoyerPdf);
-    $('inputEmail').addEventListener('keydown', (e) => { if (e.key === 'Enter') envoyerPdf(); });
+    $('inputEmail').addEventListener('keydown', (e) => {
+        const saisie = e.target;
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            // Entrée : ajoute l'adresse ; sur un champ vide, envoie le PDF
+            if (saisie.value.trim()) validerSaisieDestinataires(); else envoyerPdf();
+        } else if ((e.key === ',' || e.key === ';' || e.key === ' ') && saisie.value.trim()) {
+            e.preventDefault();
+            validerSaisieDestinataires();
+        } else if (e.key === 'Backspace' && !saisie.value && destinatairesPdf.length) {
+            destinatairesPdf.pop();
+            afficherDestinataires();
+        }
+    });
+    $('inputEmail').addEventListener('blur', () => { if ($('inputEmail').value.trim()) validerSaisieDestinataires(); });
+    $('inputEmail').addEventListener('paste', () => setTimeout(validerSaisieDestinataires, 0));
+    $('zoneDestinataires').addEventListener('click', (e) => { if (e.target === e.currentTarget) $('inputEmail').focus(); });
+    $('btnAjouterMoi').addEventListener('click', ajouterMoi);
+    $('btnFermerPdf').addEventListener('click', () => { basculerPanneauPdf(); $('btnOuvrirPdf').focus(); });
+    // Mise en page : choix mémorisé
+    const modeleMemorise = lireStockageLocal('gemini_modele_pdf');
+    const radio = document.querySelector(`input[name="modelePdf"][value="${modeleMemorise}"]`);
+    if (radio) radio.checked = true;
+    document.querySelectorAll('input[name="modelePdf"]').forEach(r => {
+        r.addEventListener('change', () => ecrireStockageLocal('gemini_modele_pdf', r.value));
+    });
+    afficherDestinataires();
 
     // Historique
     $('inputRechercheMobile').addEventListener('input', mettreAJourAffichageHistorique);
