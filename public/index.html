@@ -78,13 +78,32 @@
                         <span class="sr-only">Mon compte</span>
                     </button>
                     <div id="menuCompte" class="menu-compte" hidden>
-                        <div class="menu-compte-libelle">Connecté en tant que</div>
-                        <div id="profil-email" class="menu-compte-email"></div>
-                        <div class="stockage stockage-menu" hidden>
-                            <span class="stockage-texte"></span>
-                            <span class="jauge"><span class="jauge-remplie"></span></span>
+                        <div class="menu-compte-entete">
+                            <span class="menu-compte-avatar" aria-hidden="true"><span id="menu-avatar-lettre">U</span></span>
+                            <div class="menu-compte-identite">
+                                <div class="menu-compte-libelle">Connecté en tant que</div>
+                                <div id="profil-email" class="menu-compte-email"></div>
+                                <span id="badgeGoogle" class="badge-google" hidden>
+                                    <svg width="12" height="12" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.3 0 11.7-2.1 15.6-5.8l-7.7-6c-2.1 1.4-4.9 2.3-7.9 2.3-6.3 0-11.6-4.1-13.5-9.9l-7.9 6.2C6.5 42.6 14.6 48 24 48z"/></svg>
+                                    Compte Google
+                                </span>
+                            </div>
                         </div>
-                        <button id="btnDeconnexion" class="btn btn-secondaire btn-plein">Se déconnecter</button>
+                        <div class="stockage stockage-menu" hidden>
+                            <div class="stockage-ligne">
+                                <span class="stockage-titre">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+                                    Stockage
+                                </span>
+                                <span class="stockage-pourcent"></span>
+                            </div>
+                            <span class="jauge"><span class="jauge-remplie"></span></span>
+                            <span class="stockage-texte"></span>
+                        </div>
+                        <button id="btnDeconnexion" class="btn btn-deconnexion btn-plein">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+                            Se déconnecter
+                        </button>
                     </div>
                 </div>
             </div>

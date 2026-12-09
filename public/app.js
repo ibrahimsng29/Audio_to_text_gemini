@@ -255,6 +255,9 @@ function demarrerApplication() {
     const email = localStorage.getItem('gemini_email') || 'Utilisateur';
     $('profil-email').textContent = email;
     $('avatar-lettre').textContent = email.charAt(0).toUpperCase();
+    $('menu-avatar-lettre').textContent = email.charAt(0).toUpperCase();
+    $('profil-email').title = email;
+    $('badgeGoogle').hidden = true;
 
     chargerHistoriqueDepuisBDD();
     actualiserStockage();
@@ -353,6 +356,7 @@ async function actualiserStockage() {
     try {
         const data = await appelApi('/api/moi');
         if (!data.success || !data.stockage) return;
+        $('badgeGoogle').hidden = !data.google;
         const { utilise, maximum } = data.stockage;
         // « 320 Mo » en dessous de 1 Go, « 1,2 Go » au-delà
         const taille = (o) => {
@@ -363,7 +367,14 @@ async function actualiserStockage() {
         const pourcent = maximum > 0 ? Math.min(100, Math.round((utilise / maximum) * 100)) : 100;
         document.querySelectorAll('.stockage').forEach(bloc => {
             bloc.hidden = false;
-            bloc.querySelector('.stockage-texte').textContent = `Stockage ${taille(utilise)} / ${taille(maximum)}`;
+            const pourcentTexte = bloc.querySelector('.stockage-pourcent');
+            if (pourcentTexte) {
+                // Menu du compte : pourcentage à part, détail en dessous
+                pourcentTexte.textContent = `${pourcent} %`;
+                bloc.querySelector('.stockage-texte').textContent = `${taille(utilise)} utilisés sur ${taille(maximum)}`;
+            } else {
+                bloc.querySelector('.stockage-texte').textContent = `Stockage ${taille(utilise)} / ${taille(maximum)}`;
+            }
             const barre = bloc.querySelector('.jauge-remplie');
             barre.style.width = pourcent + '%';
             barre.classList.toggle('moyen', pourcent >= 70 && pourcent < 90);
