@@ -76,9 +76,23 @@ Facultative : sans les deux variables `GOOGLE_*`, le bouton n'apparaît pas et r
 3. Renseignez `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` sur l'hébergeur, puis redéployez.
 
 La connexion se fait par redirection vers Google (aucun script Google n'est chargé dans la page). Seule l'adresse
-e-mail est demandée. Un compte Google ouvre le compte existant qui porte la même adresse, ou en crée un nouveau,
-sans e-mail de confirmation puisque Google a déjà vérifié l'adresse. Si un compte existait avec cette adresse sans
-avoir été confirmé, son mot de passe est invalidé au passage.
+e-mail est demandée. Un compte Google crée un compte sans e-mail de confirmation, puisque Google a déjà vérifié
+l'adresse. Si un compte existait avec cette adresse sans avoir été confirmé, son mot de passe est invalidé au passage.
+
+Protections :
+
+- **state** (anti-CSRF), **nonce** (anti-rejeu du jeton d'identité) et **PKCE S256** (un code d'autorisation
+  intercepté est inutilisable), gardés dans un cookie `HttpOnly`, `SameSite=Lax`, à usage unique, valable 10 min
+  (préfixe `__Host-` et `Secure` en production) ;
+- **signature du jeton d'identité vérifiée** avec les clés publiques de Google (RS256 uniquement, clés en cache),
+  puis contrôle de l'émetteur, de l'audience (`aud`, `azp`), des dates (`exp`, `iat`), du nonce et de `email_verified` ;
+- **rattachement prudent des comptes** : un compte déjà lié à un autre compte Google n'est jamais repris
+  (`/?google=conflit`) ; un compte existant et confirmé n'est rattaché automatiquement que si Google fait autorité
+  sur l'adresse (Gmail ou Google Workspace). Sinon, l'utilisateur doit se connecter avec son mot de passe
+  (`/?google=liaison`) ;
+- **la session n'apparaît jamais dans l'adresse** : la page reçoit dans le fragment (`#`) un code à usage unique,
+  valable 1 minute et stocké sous forme d'empreinte, qu'elle échange aussitôt contre la session
+  (`POST /api/auth/google/session`).
 
 ## Fonctionnement
 
@@ -140,7 +154,8 @@ npm test
 | GET | `/api/verifier-email?jeton=…` | Lien reçu par e-mail ; redirige vers `/?verification=ok`, `expiree` ou `invalide`. |
 | POST | `/api/renvoyer-verification` | `email` ; renvoie le lien (au plus une fois toutes les 2 minutes). |
 | GET | `/api/config` | Options de connexion proposées (`google` : vrai ou faux). |
-| GET | `/api/auth/google` | Redirige vers Google ; au retour (`/api/auth/google/callback`), ouvre la session ou redirige vers `/?google=erreur`, `annule`, `email`. |
+| GET | `/api/auth/google` | Redirige vers Google ; au retour (`/api/auth/google/callback`), remet un code à usage unique (`/#connexion=…`) ou redirige vers `/?google=erreur`, `annule`, `email`, `conflit`, `liaison`. |
+| POST | `/api/auth/google/session` | Échange le code à usage unique (`{ code }`) contre la session (`token`, `email`). |
 | GET | `/api/moi` | E-mail et espace de stockage utilisé. |
 | POST | `/api/uploads` | `{ taille, mime }` : commence un envoi par morceaux, renvoie `uploadId` et `tailleMorceau`. |
 | PUT | `/api/uploads/:uploadId` | Un morceau (`application/octet-stream`, en-tête `X-Offset`). 409 avec `recu` si la position est incorrecte. |
