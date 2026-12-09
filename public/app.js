@@ -1214,16 +1214,45 @@ function element(tag, classe, texte) {
     return el;
 }
 
-function iconeCorbeille() {
+/** Icône SVG (trait) construite sans innerHTML ; `traces` : liste d'attributs « d ». */
+function icone(traces, taille = 16) {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('width', '16'); svg.setAttribute('height', '16'); svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(taille)); svg.setAttribute('height', String(taille)); svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2');
     svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true');
-    const chemin = document.createElementNS(ns, 'path');
-    chemin.setAttribute('d', 'M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3');
-    svg.appendChild(chemin);
+    for (const d of traces) {
+        const chemin = document.createElementNS(ns, 'path');
+        chemin.setAttribute('d', d);
+        svg.appendChild(chemin);
+    }
     return svg;
+}
+
+const iconeCorbeille = () => icone(['M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3']);
+
+// Pictogramme et teinte de chaque format dans la bibliothèque
+const ICONES_MODES = {
+    resume: ['M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z', 'M14 3v5h5', 'M9 13h6M9 17h4'],
+    cours: ['M2 9l10-5 10 5-10 5z', 'M6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5'],
+    reunion: ['M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1', 'M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M22 19v-1a4 4 0 0 0-3-3.9M16 4.1a3 3 0 0 1 0 5.8'],
+    bullet: ['M9 6h11M9 12h11M9 18h11', 'M4 6h.01M4 12h.01M4 18h.01'],
+    todo: ['M9 11l3 3 8-8', 'M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9'],
+    brut: ['M4 7V5h16v2', 'M9 19h6', 'M12 5v14'],
+    [MODE_AUDIO_SEUL]: ['M3 12h2M7 8v8M11 5v14M15 9v6M19 11v2M21 12h0']
+};
+
+/** Groupe de date affiché dans la bibliothèque. */
+function groupeDate(date) {
+    const d = new Date(date);
+    if (Number.isNaN(d.getTime())) return "Plus ancien";
+    const debutJour = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const jours = Math.round((debutJour(new Date()) - debutJour(d)) / 86400000);
+    if (jours <= 0) return "Aujourd'hui";
+    if (jours === 1) return "Hier";
+    if (jours < 7) return "Cette semaine";
+    if (jours < 31) return "Ce mois-ci";
+    return "Plus ancien";
 }
 
 async function supprimerTranscription(item) {
@@ -1270,27 +1299,58 @@ function mettreAJourAffichageHistorique() {
     document.querySelector('.onglet[data-filtre="documents"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(estDocument).length);
     document.querySelector('.onglet[data-filtre="audios"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(i => i.aAudio).length);
 
+    const total = historiqueTranscriptions.length;
+    $('sidebarSousTitre').textContent = total === 0 ? "Vos enregistrements apparaîtront ici"
+        : `${total}${historiqueEncorePlus ? '+' : ''} enregistrement${total > 1 ? 's' : ''}`;
+
     afficherRecents();
     liste.replaceChildren();
     $('btnChargerPlus').hidden = !(historiqueEncorePlus && !terme);
 
     if (filtres.length === 0) {
-        vide.textContent = terme ? "Aucun résultat"
-            : voirAudios ? "Aucun audio pour l'instant. Chaque enregistrement est sauvegardé ici automatiquement."
-            : "Aucun document pour l'instant";
+        vide.replaceChildren(
+            element('span', 'historique-vide-icone'),
+            element('span', 'historique-vide-texte', terme ? `Aucun résultat pour « ${terme} »`
+                : voirAudios ? "Aucun audio pour l'instant. Chaque enregistrement est sauvegardé ici automatiquement."
+                : "Aucun document pour l'instant. Enregistrez ou importez un audio pour commencer.")
+        );
+        vide.firstChild.appendChild(icone(terme ? ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'M20 20l-3.5-3.5'] : ICONES_MODES[voirAudios ? MODE_AUDIO_SEUL : 'resume'], 22));
         liste.appendChild(vide);
         return;
     }
 
-    filtres.forEach(item => {
+    let groupeCourant = null;
+    filtres.forEach((item, rang) => {
+        const groupe = groupeDate(item.date);
+        if (groupe !== groupeCourant) {
+            groupeCourant = groupe;
+            liste.appendChild(element('div', 'historique-groupe', groupe));
+        }
         const ligne = element('div', 'historique-element' + (item.id === idActuel ? ' actif' : ''));
+        ligne.style.setProperty('--rang', String(Math.min(rang, 12)));   // apparition en cascade
         const ouvrir = element('button', 'historique-ouvrir');
         ouvrir.type = 'button';
         if (item.id === idActuel) ouvrir.setAttribute('aria-current', 'true');
-        ouvrir.append(
-            element('span', 'historique-titre', item.titre),
-            element('span', 'historique-meta', `${libelleEtat(item)} · ${formaterDate(item.date)}`)
-        );
+
+        const mode = estAudioSeul(item) ? MODE_AUDIO_SEUL : (item.statut === STATUT_EN_COURS && item.modeDemande) || item.mode;
+        const pastille = element('span', `historique-icone mode-${ICONES_MODES[mode] ? mode : 'resume'}`);
+        pastille.appendChild(icone(ICONES_MODES[mode] || ICONES_MODES.resume, 18));
+
+        const meta = element('span', 'historique-meta');
+        if (item.statut === STATUT_EN_COURS) meta.appendChild(element('span', 'etiquette etiquette-cours', 'En cours'));
+        else if (item.statut === STATUT_ERREUR) meta.appendChild(element('span', 'etiquette etiquette-erreur', 'Échec'));
+        else meta.appendChild(element('span', 'historique-format', libelleEtat(item)));
+        meta.appendChild(element('span', 'historique-date', formaterDate(item.date)));
+        if (item.aAudio && !estAudioSeul(item)) {
+            const audio = element('span', 'historique-audio');
+            audio.title = 'Audio disponible';
+            audio.appendChild(icone(['M9 18V5l12-2v13', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'], 12));
+            meta.appendChild(audio);
+        }
+
+        const corps = element('span', 'historique-corps');
+        corps.append(element('span', 'historique-titre', item.titre), meta);
+        ouvrir.append(pastille, corps);
         ouvrir.addEventListener('click', () => ouvrirDepuisHistorique(item));
 
         const suppr = element('button', 'historique-suppr');
