@@ -300,9 +300,20 @@ function demarrerApplication() {
     afficherDestinataires();   // « M'ajouter » propose l'adresse du compte
     $('profil-email').title = email;
     $('badgeGoogle').hidden = true;
+    const salut = $('salutation');
+    salut.textContent = texteSalutation(email);
+    salut.hidden = false;
 
     chargerHistoriqueDepuisBDD();
     actualiserStockage();
+}
+
+/** « Bonjour, Prénom » selon l'heure, le prénom étant tiré de l'adresse e-mail. */
+function texteSalutation(email, heure = new Date().getHours()) {
+    const moment = heure >= 18 || heure < 5 ? 'Bonsoir' : 'Bonjour';
+    const prenom = String(email).split('@')[0].split(/[._+-]/)[0].replace(/\d+$/, '');
+    if (!prenom || prenom.length > 20 || email.indexOf('@') < 0) return moment;
+    return `${moment}, ${prenom.charAt(0).toUpperCase()}${prenom.slice(1).toLowerCase()}`;
 }
 
 /** Remet l'interface à zéro pour que l'utilisateur suivant ne voie rien du précédent. */
@@ -512,10 +523,10 @@ function viderDocument() {
     idActuel = null;
     texteOriginal = null;
     titreActuel = "Enregistrement";
-    $('docTitre').textContent = "Aucun document ouvert";
+    $('docTitre').textContent = "Votre prochain document";
     $('docMeta').textContent = "Enregistrez ou importez un audio : le résultat s'affichera ici.";
     afficherIconeDocument(null);
-    $('document').classList.add('document-vide');
+    $('document').classList.add('document-vide', 'document-accueil');
     resDiv.textContent = '';
     resDiv.removeAttribute('contenteditable');
     resDiv.dir = 'ltr';
@@ -540,7 +551,7 @@ function afficherDocument(item) {
     const audioSeul = estAudioSeul(item);
     const enCours = item.statut === STATUT_EN_COURS;
     $('docTitre').textContent = item.titre;
-    $('document').classList.remove('document-vide');
+    $('document').classList.remove('document-vide', 'document-accueil');
     afficherIconeDocument(modeAffiche(item));
     resDiv.textContent = item.texte;
     afficherMetaDocument(item);
@@ -629,6 +640,7 @@ function messageDocument(titre, meta) {
     $('docMeta').textContent = meta;
     afficherIconeDocument(null);
     $('document').classList.add('document-vide');
+    $('document').classList.remove('document-accueil');
     resDiv.textContent = '';
     resDiv.removeAttribute('contenteditable');
     $('actionsContainer').hidden = true;
@@ -1541,20 +1553,33 @@ function afficherRecents() {
     const derniers = historiqueTranscriptions.slice(0, 3);
     zone.replaceChildren();
     zone.hidden = derniers.length === 0;
-    derniers.forEach(item => {
-        const b = element('button', 'recent' + (item.id === idActuel ? ' actif' : ''));
-        b.type = 'button';
-        const meta = (estAudioSeul(item) || item.statut ? `${libelleEtat(item)} · ` : '') + formaterDate(item.date);
-        b.append(element('span', 'recent-titre', item.titre), element('span', 'recent-meta', meta));
-        b.addEventListener('click', () => ouvrirDepuisHistorique(item));
-        zone.appendChild(b);
-    });
+    if (zone.hidden) return;
+
+    const entete = element('div', 'recents-entete');
+    entete.appendChild(element('h3', 'recents-titre', 'Récents'));
     if (historiqueTranscriptions.length > 3) {
-        const tout = element('button', 'recent recent-tout', 'Tout voir');
+        const tout = element('button', 'recents-tout', 'Tout voir');
         tout.type = 'button';
+        tout.appendChild(icone(['M5 12h14', 'm13 6 6 6-6 6'], 14));
         tout.addEventListener('click', () => definirSidebar(true));
-        zone.appendChild(tout);
+        entete.appendChild(tout);
     }
+    const liste = element('div', 'recents-liste');
+    derniers.forEach(item => {
+        const mode = modeAffiche(item);
+        const b = element('button', `recent mode-${ICONES_MODES[mode] ? mode : 'resume'}` + (item.id === idActuel ? ' actif' : ''));
+        b.type = 'button';
+        const pictogramme = element('span', 'recent-icone');
+        pictogramme.appendChild(icone(ICONES_MODES[mode] || ICONES_MODES.resume, 16));
+        const meta = (estAudioSeul(item) || item.statut ? `${libelleEtat(item)} · ` : '') + formaterDate(item.date);
+        const textes = element('span', 'recent-textes');
+        textes.append(element('span', 'recent-titre', item.titre), element('span', 'recent-meta', meta));
+        b.append(pictogramme, textes);
+        b.title = item.titre;
+        b.addEventListener('click', () => ouvrirDepuisHistorique(item));
+        liste.appendChild(b);
+    });
+    zone.append(entete, liste);
 }
 
 function choisirFiltreBibliotheque(filtre) {
