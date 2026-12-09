@@ -109,19 +109,59 @@ test('lireCookie', async () => {
 test('jeton d’identité Google', async () => {
     const { decoderJwt, profilGoogleValide } = await import('../lib/utils.js');
     const maintenant = Date.parse('2026-11-12T12:00:00Z');
+    const nonce = 'n-123';
     const contenu = {
-        iss: 'https://accounts.google.com', aud: 'mon-client', sub: '1234',
-        email: 'Jean@Exemple.fr', email_verified: true, exp: maintenant / 1000 + 600
+        iss: 'https://accounts.google.com', aud: 'mon-client', azp: 'mon-client', sub: '1234', nonce,
+        email: 'Jean@Exemple.fr', email_verified: true, iat: maintenant / 1000 - 10, exp: maintenant / 1000 + 600
     };
     const jeton = `x.${Buffer.from(JSON.stringify(contenu)).toString('base64url')}.y`;
     assert.deepEqual(decoderJwt(jeton), contenu);
     assert.equal(decoderJwt('pas-un-jeton'), null);
 
-    assert.deepEqual(profilGoogleValide(contenu, 'mon-client', maintenant), { googleId: '1234', email: 'jean@exemple.fr' });
-    assert.equal(profilGoogleValide(contenu, 'autre-client', maintenant), null);            // destiné à une autre application
-    assert.equal(profilGoogleValide({ ...contenu, iss: 'https://evil.example' }, 'mon-client', maintenant), null);
-    assert.equal(profilGoogleValide({ ...contenu, email_verified: false }, 'mon-client', maintenant), null);
-    assert.equal(profilGoogleValide({ ...contenu, exp: maintenant / 1000 - 1 }, 'mon-client', maintenant), null);
-    assert.equal(profilGoogleValide(null, 'mon-client', maintenant), null);
+    const opts = { nonce, maintenant };
+    assert.deepEqual(profilGoogleValide(contenu, 'mon-client', opts), { googleId: '1234', email: 'jean@exemple.fr', emailGoogle: false });
+    assert.equal(profilGoogleValide(contenu, 'autre-client', opts), null);            // destiné à une autre application
+    assert.equal(profilGoogleValide({ ...contenu, azp: 'autre-client' }, 'mon-client', opts), null);
+    assert.equal(profilGoogleValide({ ...contenu, iss: 'https://evil.example' }, 'mon-client', opts), null);
+    assert.equal(profilGoogleValide({ ...contenu, email_verified: false }, 'mon-client', opts), null);
+    assert.equal(profilGoogleValide({ ...contenu, exp: maintenant / 1000 - 3600 }, 'mon-client', opts), null);
+    assert.equal(profilGoogleValide({ ...contenu, iat: maintenant / 1000 + 3600 }, 'mon-client', opts), null); // émis dans le futur
+    assert.equal(profilGoogleValide(contenu, 'mon-client', { nonce: 'autre', maintenant }), null);              // jeton rejoué
+    assert.equal(profilGoogleValide(contenu, 'mon-client', { maintenant }), null);                              // nonce absent
+    assert.equal(profilGoogleValide(null, 'mon-client', opts), null);
+
+    // Google fait autorité sur les adresses Gmail et Google Workspace (champ hd).
+    assert.equal(profilGoogleValide({ ...contenu, email: 'a@gmail.com' }, 'mon-client', opts).emailGoogle, true);
+    assert.equal(profilGoogleValide({ ...contenu, hd: 'exemple.fr' }, 'mon-client', opts).emailGoogle, true);
+    assert.equal(profilGoogleValide({ ...contenu, hd: 'autre.fr' }, 'mon-client', opts).emailGoogle, false);
+});
+
+test('signature des jetons d’identité (RS256)', async () => {
+    const { signatureJwtValide, kidDuJwt } = await import('../lib/utils.js');
+    const { generateKeyPairSync, createSign } = await import('crypto');
+    const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const cles = [{ ...publicKey.export({ format: 'jwk' }), kid: 'cle-1', alg: 'RS256', use: 'sig' }];
+    const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const signer = (entete, charge) => {
+        const debut = `${b64(entete)}.${b64(charge)}`;
+        return `${debut}.${createSign('RSA-SHA256').update(debut).sign(privateKey).toString('base64url')}`;
+    };
+    const jeton = signer({ alg: 'RS256', kid: 'cle-1' }, { sub: '1' });
+    assert.equal(kidDuJwt(jeton), 'cle-1');
+    assert.equal(await signatureJwtValide(jeton, cles), true);
+
+    const [h, , sig] = jeton.split('.');
+    assert.equal(await signatureJwtValide(`${h}.${b64({ sub: '2' })}.${sig}`, cles), false);          // contenu modifié
+    assert.equal(await signatureJwtValide(signer({ alg: 'RS256', kid: 'inconnue' }, { sub: '1' }), cles), false);
+    assert.equal(await signatureJwtValide(`${b64({ alg: 'none', kid: 'cle-1' })}.${b64({ sub: '1' })}.`, cles), false);
+    assert.equal(await signatureJwtValide('pas-un-jeton', cles), false);
+});
+
+test('PKCE (S256)', async () => {
+    const { creerPkce } = await import('../lib/utils.js');
+    const { createHash } = await import('crypto');
+    const { verificateur, defi } = await creerPkce();
+    assert.match(verificateur, /^[A-Za-z0-9_-]{43,128}$/);
+    assert.equal(defi, createHash('sha256').update(verificateur).digest('base64url'));
 });
 

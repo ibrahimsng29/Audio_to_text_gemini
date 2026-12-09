@@ -212,23 +212,40 @@ async function chargerConfiguration() {
     $('tailleMaxTexte').textContent = texteTaille(tailleMaxMo);
 }
 
-/** Retour de Google : ouvre la session (jeton dans le fragment de l'adresse) ou affiche l'erreur. */
-function traiterRetourGoogle() {
-    const fragment = new URLSearchParams(window.location.hash.slice(1));
-    const session = fragment.get('session');
-    if (session) {
-        history.replaceState(null, '', window.location.pathname);
-        localStorage.setItem('gemini_token', session);
-        localStorage.setItem('gemini_email', fragment.get('email') || '');
-        return;
+/**
+ * Retour de Google. En cas de succès, le fragment de l'adresse contient un code à usage unique
+ * (valable 1 minute) que l'on échange aussitôt contre la session. Renvoie true si la session est ouverte.
+ */
+async function traiterRetourGoogle() {
+    const code = new URLSearchParams(window.location.hash.slice(1)).get('connexion');
+    if (code) {
+        history.replaceState(null, '', window.location.pathname); // efface le code de la barre d'adresse
+        try {
+            const reponse = await fetch('/api/auth/google/session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ code })
+            });
+            const data = await reponse.json();
+            if (!reponse.ok || !data.success) throw new Error(data.error);
+            localStorage.setItem('gemini_token', data.token);
+            localStorage.setItem('gemini_email', data.email || '');
+            return true;
+        } catch (erreur) {
+            messageAuth(erreur?.message || "La connexion avec Google a échoué. Réessayez.");
+            return false;
+        }
     }
     const etat = new URLSearchParams(window.location.search).get('google');
-    if (!etat) return;
+    if (!etat) return false;
     history.replaceState(null, '', window.location.pathname);
     if (etat === 'annule') messageAuth("Connexion avec Google annulée.", 'alerte');
     else if (etat === 'email') messageAuth("Google n'a pas confirmé l'adresse e-mail de ce compte.");
     else if (etat === 'indisponible') messageAuth("La connexion avec Google n'est pas activée sur ce site.");
+    else if (etat === 'conflit') messageAuth("Cette adresse e-mail est déjà liée à un autre compte Google.");
+    else if (etat === 'liaison') messageAuth("Un compte existe déjà avec cette adresse. Connectez-vous avec votre e-mail et votre mot de passe.", 'alerte');
     else messageAuth("La connexion avec Google a échoué. Réessayez.");
+    return false;
 }
 
 function demarrerApplication() {
@@ -1424,7 +1441,8 @@ document.addEventListener('DOMContentLoaded', () => {
     choisirMode(lireStockageLocal('gemini_mode') || 'resume');
     viderDocument();
     afficherRetourVerification();
-    traiterRetourGoogle();
     chargerConfiguration();
-    if (token()) demarrerApplication();
+    traiterRetourGoogle().finally(() => {
+        if (token()) demarrerApplication();
+    });
 });

@@ -19,7 +19,7 @@ import {
     extensionPourMime, estMimeAutorise, mimeDeBase,
     estErreurTemporaire, retirerEmojis, estMajoritairementArabe, corrigerNombresArabes,
     cleQuotaDuJour, hacherJeton, entierEnv, formaterTaille,
-    lireCookie, decoderJwt, profilGoogleValide
+    lireCookie, decoderJwt, profilGoogleValide, creerPkce, signatureJwtValide, kidDuJwt
 } from './lib/utils.js';
 import { creerOrchestrateur, lireListeModeles, MODELES_PAR_DEFAUT } from './lib/orchestrateur.js';
 import { analyserAudio, STATUTS } from './lib/pipeline.js';
@@ -519,42 +519,85 @@ app.post('/api/login', limiteAuth, async (req, res, next) => {
 // 1. /api/auth/google redirige vers Google ; 2. Google renvoie sur …/callback avec un code ;
 // 3. le serveur échange ce code contre l'identité de l'utilisateur, puis ouvre la session.
 const GOOGLE_RETOUR = `${URL_PUBLIQUE}/api/auth/google/callback`;
-const COOKIE_ETAT = 'g_etat';
+// En production, le préfixe __Host- interdit à un sous-domaine (ou à une page en HTTP) de poser ce cookie à notre place.
+const COOKIE_ETAT = PROD ? '__Host-g_etat' : 'g_etat';
 const cookieEtat = (valeur, dureeSecondes) =>
-    `${COOKIE_ETAT}=${valeur}; Max-Age=${dureeSecondes}; Path=/api/auth/google; HttpOnly; SameSite=Lax${PROD ? '; Secure' : ''}`;
+    `${COOKIE_ETAT}=${valeur}; Max-Age=${dureeSecondes}; Path=${PROD ? '/' : '/api/auth/google'}; HttpOnly; SameSite=Lax${PROD ? '; Secure' : ''}`;
+const DUREE_CODE_CONNEXION = 60 * 1000; // le code à usage unique remis à la page expire en 1 minute
+
+// Clés publiques de Google pour vérifier la signature des jetons d'identité, gardées en cache
+// le temps indiqué par Google (Cache-Control), et rechargées si un jeton cite une clé inconnue.
+const clesGoogle = { cles: [], expireLe: 0, dernierChargement: 0 };
+async function clesPubliquesGoogle(kid) {
+    const connue = clesGoogle.cles.some(c => c.kid === kid);
+    const peutRecharger = Date.now() - clesGoogle.dernierChargement > 60 * 1000; // pas plus d'un rechargement forcé par minute
+    if (Date.now() < clesGoogle.expireLe && (connue || !peutRecharger)) return clesGoogle.cles;
+    const reponse = await fetch('https://www.googleapis.com/oauth2/v3/certs', { signal: AbortSignal.timeout(10_000) });
+    if (!reponse.ok) throw new Error(`Clés Google indisponibles (${reponse.status})`);
+    const { keys } = await reponse.json();
+    const maxAge = Number(/max-age=(\d+)/.exec(reponse.headers.get('cache-control') || '')?.[1]) || 3600;
+    Object.assign(clesGoogle, {
+        cles: Array.isArray(keys) ? keys : [],
+        expireLe: Date.now() + Math.min(maxAge, 24 * 3600) * 1000,
+        dernierChargement: Date.now()
+    });
+    return clesGoogle.cles;
+}
+
+// Codes à usage unique échangés par la page contre la session (seule l'empreinte est stockée).
+const codeConnexionSchema = new mongoose.Schema({
+    _id: String,
+    userId: { type: mongoose.Schema.Types.ObjectId, required: true },
+    expireLe: { type: Date, expires: 0 }
+}, { versionKey: false });
+const CodeConnexion = mongoose.model('CodeConnexion', codeConnexionSchema);
 
 // Public : indique à la page quelles options de connexion proposer.
 app.get('/api/config', (req, res) => {
     res.json({ success: true, google: GOOGLE_CONFIGURE, tailleMaxMo: TAILLE_MAX_FICHIER / MO });
 });
 
-app.get('/api/auth/google', limiteAuth, (req, res) => {
+app.get('/api/auth/google', limiteAuth, async (req, res) => {
     if (!GOOGLE_CONFIGURE) return res.redirect('/?google=indisponible');
-    // L'état, gardé dans un cookie, prouve au retour que la demande vient bien de ce navigateur.
+    // Gardés dans un cookie HttpOnly pour le retour :
+    // - l'état prouve que la réponse de Google correspond à une demande partie de ce navigateur (anti-CSRF) ;
+    // - le nonce, recopié par Google dans le jeton d'identité, empêche de rejouer un ancien jeton ;
+    // - le vérificateur PKCE rend inutilisable un code d'autorisation intercepté.
     const etat = crypto.randomBytes(24).toString('hex');
-    res.setHeader('Set-Cookie', cookieEtat(etat, 600));
+    const nonce = crypto.randomBytes(24).toString('hex');
+    const { verificateur, defi } = await creerPkce();
+    res.setHeader('Set-Cookie', cookieEtat(`${etat}.${nonce}.${verificateur}`, 600));
+    res.setHeader('Cache-Control', 'no-store');
     res.redirect('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
         client_id: GOOGLE_CLIENT_ID,
         redirect_uri: GOOGLE_RETOUR,
         response_type: 'code',
         scope: 'openid email',
         state: etat,
+        nonce,
+        code_challenge: defi,
+        code_challenge_method: 'S256',
         prompt: 'select_account'
     }));
 });
 
+/** Comparaison en temps constant de deux chaînes. */
+const egalSecurise = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length &&
+    crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
 app.get('/api/auth/google/callback', limiteAuth, async (req, res) => {
     const echec = (raison = 'erreur') => res.redirect(`/?google=${raison}`);
+    res.setHeader('Cache-Control', 'no-store');
     try {
         if (!GOOGLE_CONFIGURE) return echec('indisponible');
-        const etatAttendu = lireCookie(req.headers.cookie, COOKIE_ETAT);
+        // Le cookie ne sert qu'une fois : il est effacé quoi qu'il arrive.
+        const [etatAttendu, nonce, verificateur] = (lireCookie(req.headers.cookie, COOKIE_ETAT) || '').split('.');
         res.setHeader('Set-Cookie', cookieEtat('', 0));
 
         if (req.query.error) return echec('annule');
         const { code, state } = req.query;
-        const etatValide = typeof state === 'string' && etatAttendu && state.length === etatAttendu.length &&
-            crypto.timingSafeEqual(Buffer.from(state), Buffer.from(etatAttendu));
-        if (!etatValide || typeof code !== 'string') return echec();
+        if (!etatAttendu || !nonce || !verificateur || !egalSecurise(state, etatAttendu) ||
+            typeof code !== 'string' || code.length > 2048) return echec();
 
         const reponse = await fetch('https://oauth2.googleapis.com/token', {
             method: 'POST',
@@ -564,20 +607,38 @@ app.get('/api/auth/google/callback', limiteAuth, async (req, res) => {
                 client_id: GOOGLE_CLIENT_ID,
                 client_secret: GOOGLE_CLIENT_SECRET,
                 redirect_uri: GOOGLE_RETOUR,
-                grant_type: 'authorization_code'
+                grant_type: 'authorization_code',
+                code_verifier: verificateur
             }),
             signal: AbortSignal.timeout(15_000)
         });
         if (!reponse.ok) {
-            console.error("Erreur Google (échange du code) :", reponse.status, await reponse.text().catch(() => ''));
+            console.error("Erreur Google (échange du code) :", reponse.status);
             return echec();
         }
-        // Le jeton d'identité est reçu directement de Google en HTTPS, avec notre secret :
-        // son origine est donc sûre, il reste à contrôler son contenu.
-        const profil = profilGoogleValide(decoderJwt((await reponse.json()).id_token), GOOGLE_CLIENT_ID);
+        // Le jeton d'identité vient de Google en HTTPS, mais on vérifie quand même sa signature
+        // avec les clés publiques de Google (défense en profondeur), puis son contenu.
+        const idToken = (await reponse.json())?.id_token;
+        if (typeof idToken !== 'string' || !(await signatureJwtValide(idToken, await clesPubliquesGoogle(kidDuJwt(idToken))))) {
+            console.error("Jeton d'identité Google : signature invalide.");
+            return echec();
+        }
+        const profil = profilGoogleValide(decoderJwt(idToken), GOOGLE_CLIENT_ID, { nonce });
         if (!profil) return echec('email');
 
-        let user = await User.findOne({ googleId: profil.googleId }) || await User.findOne({ email: profil.email });
+        let user = await User.findOne({ googleId: profil.googleId });
+        if (!user) {
+            user = await User.findOne({ email: profil.email });
+            if (user?.googleId) {
+                // Cette adresse est déjà liée à un AUTRE compte Google : on ne remplace jamais ce lien.
+                return echec('conflit');
+            }
+            if (user?.emailVerifie && !profil.emailGoogle) {
+                // Adresse hors Gmail / Google Workspace : Google ne fait pas autorité sur elle (le domaine a pu
+                // changer de propriétaire). On ne rattache pas automatiquement un compte existant et confirmé.
+                return echec('liaison');
+            }
+        }
         if (!user) {
             // Nouveau compte : Google a déjà confirmé l'adresse. Mot de passe aléatoire, inutilisable.
             user = new User({ email: profil.email, password: await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12) });
@@ -592,12 +653,37 @@ app.get('/api/auth/google/callback', limiteAuth, async (req, res) => {
         user.jetonVerificationExpire = undefined;
         await user.save();
 
-        // Le jeton de session est remis dans le fragment (#) de l'adresse : il n'est envoyé à aucun
-        // serveur et la page l'efface de la barre d'adresse dès qu'elle l'a lu.
-        res.redirect('/#' + new URLSearchParams({ session: creerSession(user), email: user.email }));
+        // La session n'apparaît jamais dans l'adresse : la page reçoit un code à usage unique, valable
+        // 1 minute, dans le fragment (#, jamais envoyé aux serveurs ni dans le Referer), et l'échange
+        // aussitôt contre la session par une requête POST.
+        const codeConnexion = crypto.randomBytes(32).toString('base64url');
+        await CodeConnexion.create({
+            _id: await hacherJeton(codeConnexion),
+            userId: user._id,
+            expireLe: new Date(Date.now() + DUREE_CODE_CONNEXION)
+        });
+        res.redirect('/#' + new URLSearchParams({ connexion: codeConnexion }));
     } catch (error) {
         console.error("Erreur connexion Google :", error);
         echec();
+    }
+});
+
+// La page échange le code à usage unique contre la session.
+app.post('/api/auth/google/session', limiteAuth, async (req, res, next) => {
+    try {
+        const code = req.body?.code;
+        const refus = () => res.status(400).json({ success: false, error: "Connexion avec Google expirée. Réessayez." });
+        if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code)) return refus();
+        // findOneAndDelete : le code est consommé en une seule opération, il ne peut pas servir deux fois.
+        const trace = await CodeConnexion.findOneAndDelete({ _id: await hacherJeton(code) }).lean();
+        if (!trace || trace.expireLe < new Date()) return refus();
+        const user = await User.findById(trace.userId);
+        if (!user || !user.emailVerifie) return refus();
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ success: true, token: creerSession(user), email: user.email });
+    } catch (error) {
+        next(error);
     }
 });
 
