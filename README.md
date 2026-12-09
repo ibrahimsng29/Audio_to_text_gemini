@@ -172,5 +172,5 @@ npm test
 | PATCH | `/historique/:id` | Enregistre le texte modifié (appelé automatiquement par l'interface). |
 | DELETE | `/historique/:id` | Supprime la transcription et son audio. |
 | GET | `/audio/:id` | Fichier audio d'une transcription. |
-| POST | `/traduire` | `texteOriginal`, `langueCible`. |
+| POST | `/traduire` | `texteOriginal`, `langueCible` (anglais, espagnol, allemand, italien, portugais, néerlandais, russe, turc, arabe, français). |
 | POST | `/envoyer-pdf` | `emailDestinataire`, `texteAAfficher`, `titreSource`, `modePdf` (`classique`, `executif`, `academique`). |

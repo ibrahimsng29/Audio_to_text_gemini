@@ -533,9 +533,9 @@ function viderDocument() {
     $('actionsContainer').hidden = true;
     $('panneauPdf').hidden = true;
     $('btnOuvrirPdf').setAttribute('aria-expanded', 'false');
+    fermerPanneauTraduction();
     $('modeEditionBadge').hidden = true;
-    $('btnTexteOriginal').hidden = true;
-    $('statutTraduction').textContent = '';
+    reinitialiserTraduction();
     $('statutEmail').textContent = '';
     $('panneauAnalyse').hidden = true;
     definirEtatSauvegarde('');
@@ -567,12 +567,12 @@ function afficherDocument(item) {
     $('actionsContainer').hidden = audioSeul;
     $('panneauPdf').hidden = true;
     $('btnOuvrirPdf').setAttribute('aria-expanded', 'false');
+    fermerPanneauTraduction();
     $('panneauAnalyse').hidden = !audioSeul || !item.aAudio || enCours;
     if (audioSeul) $('selectModeAnalyse').value = item.modeDemande || modeChoisi;
     $('btnAnalyserAudio').disabled = Boolean(requeteEnCours);
     $('modeEditionBadge').hidden = audioSeul;
-    $('btnTexteOriginal').hidden = true;
-    $('statutTraduction').textContent = '';
+    reinitialiserTraduction();
     $('statutEmail').textContent = '';
     definirEtatSauvegarde('');
     mettreAJourAffichageHistorique();
@@ -646,8 +646,7 @@ function messageDocument(titre, meta) {
     $('actionsContainer').hidden = true;
     $('panneauPdf').hidden = true;
     $('modeEditionBadge').hidden = true;
-    $('btnTexteOriginal').hidden = true;
-    $('statutTraduction').textContent = '';
+    reinitialiserTraduction();
     $('panneauAnalyse').hidden = true;
     definirEtatSauvegarde('');
 }
@@ -1200,47 +1199,204 @@ function suivreAnalyse(item, avertissement = null) {
 // =========================================================
 // ACTIONS SUR LE DOCUMENT
 // =========================================================
+// Langues proposées : nom envoyé au serveur, code affiché, nom dans la langue elle-même.
+const LANGUES_TRADUCTION = [
+    { nom: 'Anglais', code: 'EN', natif: 'English', lang: 'en' },
+    { nom: 'Espagnol', code: 'ES', natif: 'Español', lang: 'es' },
+    { nom: 'Allemand', code: 'DE', natif: 'Deutsch', lang: 'de' },
+    { nom: 'Italien', code: 'IT', natif: 'Italiano', lang: 'it' },
+    { nom: 'Portugais', code: 'PT', natif: 'Português', lang: 'pt' },
+    { nom: 'Néerlandais', code: 'NL', natif: 'Nederlands', lang: 'nl' },
+    { nom: 'Russe', code: 'RU', natif: 'Русский', lang: 'ru' },
+    { nom: 'Turc', code: 'TR', natif: 'Türkçe', lang: 'tr' },
+    { nom: 'Arabe', code: 'AR', natif: 'العربية', lang: 'ar', rtl: true },
+    { nom: 'Français', code: 'FR', natif: 'Français', lang: 'fr' }
+];
+const langueParNom = (nom) => LANGUES_TRADUCTION.find(l => l.nom === nom) || LANGUES_TRADUCTION[0];
+let traductionsDocument = new Map();   // langue → texte traduit, pour le document ouvert
+let langueAffichee = null;             // langue de la traduction affichée (null : original)
+
+function langueChoisie() {
+    return document.querySelector('input[name="langueCible"]:checked')?.value || 'Anglais';
+}
+
+/** Cartes des langues, construites une fois (sans innerHTML). */
+function construireChoixLangues() {
+    const zone = $('choixLangue');
+    const memorisee = lireStockageLocal('gemini_langue');
+    const initiale = LANGUES_TRADUCTION.some(l => l.nom === memorisee) ? memorisee : 'Anglais';
+    LANGUES_TRADUCTION.forEach(l => {
+        const carte = element('label', 'langue');
+        carte.dataset.langue = l.nom;
+        const radio = element('input', 'sr-only');
+        radio.type = 'radio'; radio.name = 'langueCible'; radio.value = l.nom; radio.checked = l.nom === initiale;
+        radio.addEventListener('change', () => { ecrireStockageLocal('gemini_langue', l.nom); majChoixLangues(); });
+        const natif = element('span', 'langue-natif', l.natif);
+        natif.lang = l.lang;
+        if (l.rtl) natif.dir = 'rtl';
+        const noms = element('span', 'langue-noms');
+        noms.append(natif, element('span', 'langue-fr', l.nom));
+        carte.append(radio, element('span', 'langue-code', l.code), noms, element('span', 'langue-etat'));
+        zone.appendChild(carte);
+    });
+    majChoixLangues();
+}
+
+/** États des cartes (affichée, déjà traduite) et libellé du bouton. */
+function majChoixLangues() {
+    const choisie = langueChoisie();
+    document.querySelectorAll('#choixLangue .langue').forEach(carte => {
+        const nom = carte.dataset.langue;
+        const affichee = nom === langueAffichee;
+        const prete = !affichee && traductionsDocument.has(nom);
+        carte.classList.toggle('affichee', affichee);
+        carte.classList.toggle('prete', prete);
+        carte.querySelector('.langue-etat').textContent = affichee ? 'Affichée' : prete ? 'Prête' : '';
+    });
+    const btn = $('btnTraduire');
+    const libelle = $('btnTraduireLibelle');
+    if (choisie === langueAffichee) {
+        libelle.textContent = 'Déjà affichée';
+        btn.disabled = true;
+    } else {
+        libelle.textContent = `${traductionsDocument.has(choisie) ? 'Afficher' : 'Traduire'} en ${choisie.toLowerCase()}`;
+        btn.disabled = Boolean(btn.dataset.enCours);
+    }
+}
+
+function basculerPanneauTraduction() {
+    const panneau = $('panneauTraduction');
+    if (!panneau.hidden) return fermerPanneauTraduction();
+    $('panneauPdf').hidden = true;
+    $('btnOuvrirPdf').setAttribute('aria-expanded', 'false');
+    panneau.hidden = false;
+    $('btnOuvrirTraduction').setAttribute('aria-expanded', 'true');
+    majChoixLangues();
+    (document.querySelector('input[name="langueCible"]:checked') || document.querySelector('input[name="langueCible"]'))?.focus();
+}
+
+function fermerPanneauTraduction() {
+    $('panneauTraduction').hidden = true;
+    $('btnOuvrirTraduction').setAttribute('aria-expanded', 'false');
+}
+
+/** Oublie les traductions du document précédent et revient à l'affichage simple. */
+function reinitialiserTraduction() {
+    traductionsDocument = new Map();
+    langueAffichee = null;
+    resDiv.removeAttribute('lang');
+    definirStatut($('statutTraduction'), '');
+    definirComparaison(false);
+    majBandeauTraduction();
+    majChoixLangues();
+}
+
+function majBandeauTraduction() {
+    const traduit = langueAffichee !== null;
+    $('bandeauTraduction').hidden = !traduit;
+    $('zoneTextes').classList.toggle('traduit', traduit);
+    if (!traduit) return;
+    const l = langueParNom(langueAffichee);
+    $('bandeauTradCode').textContent = l.code;
+    $('bandeauTradTitre').textContent = `Traduit en ${l.nom.toLowerCase()}`;
+    $('colonneCodeTrad').textContent = l.code;
+    $('colonneLibelleTrad').textContent = l.nom;
+}
+
+/** Vue côte à côte : original (lecture seule) à gauche, traduction modifiable à droite. */
+function definirComparaison(active) {
+    const zone = $('zoneTextes');
+    const possible = active && texteOriginal !== null;
+    zone.classList.toggle('comparaison', possible);
+    $('btnComparer').setAttribute('aria-pressed', String(possible));
+    $('texteSource').textContent = possible ? texteOriginal : '';
+}
+
+/** Affiche une traduction (nouvelle ou déjà en mémoire). */
+function afficherTraduction(langue, texte) {
+    if (texteOriginal === null) texteOriginal = texteResultat();   // on garde la version d'origine
+    const l = langueParNom(langue);
+    resDiv.textContent = texte;
+    resDiv.dir = l.rtl ? 'rtl' : 'ltr';
+    resDiv.lang = l.lang;
+    langueAffichee = langue;
+    majStatistiques();
+    majBandeauTraduction();
+    if ($('zoneTextes').classList.contains('comparaison')) $('texteSource').textContent = texteOriginal;
+    majChoixLangues();
+}
+
 async function traduire() {
+    const langueCible = langueChoisie();
+    const statutTrad = $('statutTraduction');
+    if (langueCible === langueAffichee) return;
+
+    // Déjà traduit pour ce document : affichage immédiat, sans nouvel appel.
+    if (traductionsDocument.has(langueCible)) {
+        afficherTraduction(langueCible, traductionsDocument.get(langueCible));
+        definirStatut(statutTrad, `Traduction en ${langueCible.toLowerCase()} affichée.`, 'succes');
+        return;
+    }
+
     sauvegarderMaintenant();   // le texte saisi est enregistré avant d'être remplacé par la traduction
-    const texteActuel = texteResultat();
-    const langueCible = $('selectLangue').value;
-    if (!texteActuel) return;
+    // On traduit toujours depuis l'original, jamais une traduction de traduction.
+    const source = texteOriginal ?? texteResultat();
+    if (!source) return;
+    const idDocument = idActuel;
 
     const btn = $('btnTraduire');
-    const statutTrad = $('statutTraduction');
-    definirStatut(statutTrad, "Traduction en cours…");
+    btn.dataset.enCours = '1';
     btn.disabled = true;
+    btn.classList.add('chargement');
+    $('zoneTextes').classList.add('en-traduction');
+    definirStatut(statutTrad, `Traduction en ${langueCible.toLowerCase()} par Gemini…`, 'info');
     try {
         const data = await appelApi('/traduire', {
             method: 'POST',
-            body: JSON.stringify({ texteOriginal: texteActuel, langueCible })
+            body: JSON.stringify({ texteOriginal: source, langueCible })
         });
-        if (data.success) {
-            if (texteOriginal === null) texteOriginal = texteActuel;   // on garde la version d'origine
-            resDiv.textContent = data.texteTraduit;
-            majStatistiques();
-            resDiv.dir = langueCible === 'Arabe' ? 'rtl' : 'ltr';
-            $('btnTexteOriginal').hidden = false;
-            definirStatut(statutTrad, `Traduit en ${langueCible.toLowerCase()}.`);
+        if (idActuel !== idDocument) return;   // l'utilisateur a ouvert un autre document entre-temps
+        if (data.success && data.texteTraduit) {
+            traductionsDocument.set(langueCible, data.texteTraduit);
+            afficherTraduction(langueCible, data.texteTraduit);
+            definirStatut(statutTrad, `Traduit en ${langueCible.toLowerCase()}.`, 'succes');
+            // Sur mobile, le panneau cache le résultat : on le ferme et on montre la traduction.
+            if (window.matchMedia('(max-width: 767px)').matches) {
+                fermerPanneauTraduction();
+                $('bandeauTraduction').scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
         } else {
             definirStatut(statutTrad, data.error || "Erreur de traduction.", 'erreur');
         }
     } catch {
-        if (token()) definirStatut(statutTrad, "Erreur réseau.", 'erreur');
+        if (token()) definirStatut(statutTrad, "Erreur réseau : vérifiez votre connexion et réessayez.", 'erreur');
     } finally {
-        btn.disabled = false;
+        delete btn.dataset.enCours;
+        btn.classList.remove('chargement');
+        $('zoneTextes').classList.remove('en-traduction');
+        majChoixLangues();
     }
 }
 
 function revenirTexteOriginal() {
     if (texteOriginal === null) return;
     resDiv.textContent = texteOriginal;
-    majStatistiques();
     resDiv.dir = 'ltr';
+    resDiv.removeAttribute('lang');
     texteOriginal = null;
-    $('btnTexteOriginal').hidden = true;
-    $('statutTraduction').textContent = '';
+    langueAffichee = null;
+    majStatistiques();
+    definirComparaison(false);
+    majBandeauTraduction();
+    definirStatut($('statutTraduction'), '');
+    majChoixLangues();
     planifierSauvegarde();   // si la traduction modifiée a été enregistrée, on remet l'original
+}
+
+/** Garde les corrections faites dans une traduction ; une modification de l'original invalide les traductions. */
+function suivreEditionTraduction() {
+    if (langueAffichee) traductionsDocument.set(langueAffichee, texteResultat());
+    else if (traductionsDocument.size) { traductionsDocument = new Map(); majChoixLangues(); }
 }
 
 function retourBouton(btn, texte, libelle) {
@@ -1259,6 +1415,7 @@ function copier() {
 
 function basculerPanneauPdf() {
     const panneau = $('panneauPdf');
+    if (panneau.hidden) fermerPanneauTraduction();
     panneau.hidden = !panneau.hidden;
     $('btnOuvrirPdf').setAttribute('aria-expanded', String(!panneau.hidden));
     if (!panneau.hidden) $('inputEmail').focus();
@@ -1679,6 +1836,7 @@ function brancherEvenements() {
     $('btnCopier').addEventListener('click', copier);
     resDiv.addEventListener('input', planifierSauvegarde);
     resDiv.addEventListener('input', majStatistiques);
+    resDiv.addEventListener('input', suivreEditionTraduction);
     lecteurAudio.addEventListener('loadedmetadata', corrigerDureeAudio);
     $('btnAnalyserAudio').addEventListener('click', analyserAudioSauvegarde);
     // Fusion haute précision : choix mémorisé
@@ -1695,7 +1853,15 @@ function brancherEvenements() {
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') sauvegarderMaintenant({ fermeture: true });
     });
+    construireChoixLangues();
+    $('btnOuvrirTraduction').addEventListener('click', basculerPanneauTraduction);
+    $('btnFermerTraduction').addEventListener('click', () => { fermerPanneauTraduction(); $('btnOuvrirTraduction').focus(); });
     $('btnTraduire').addEventListener('click', traduire);
+    $('btnAutreLangue').addEventListener('click', () => {
+        if ($('panneauTraduction').hidden) basculerPanneauTraduction();
+        $('panneauTraduction').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    $('btnComparer').addEventListener('click', () => definirComparaison(!$('zoneTextes').classList.contains('comparaison')));
     $('btnTexteOriginal').addEventListener('click', revenirTexteOriginal);
     $('btnOuvrirPdf').addEventListener('click', basculerPanneauPdf);
     $('btnEnvoyerEmail').addEventListener('click', envoyerPdf);
