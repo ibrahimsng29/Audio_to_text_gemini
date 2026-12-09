@@ -14,41 +14,79 @@
 
     <!-- ============ CONNEXION / INSCRIPTION ============ -->
     <div id="auth-section" class="auth">
-        <div class="auth-carte">
+        <section class="auth-vitrine" aria-hidden="true">
             <div class="logo logo-grand">
+                <span class="logo-icone"></span>
+                <span class="logo-texte">Gemini Audio</span>
+            </div>
+            <div class="auth-orbe"><span></span></div>
+            <p class="auth-accroche">Votre voix devient <em>un document</em>.</p>
+            <ul class="auth-atouts">
+                <li><span class="auth-atout-icone mode-reunion"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
+                    <span><strong>Enregistrez ou importez</strong> un audio, même de plusieurs heures.</span></li>
+                <li><span class="auth-atout-icone mode-cours"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg></span>
+                    <span><strong>Résumé, cours, réunion, tâches</strong> : le format qui vous convient.</span></li>
+                <li><span class="auth-atout-icone mode-bullet"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></svg></span>
+                    <span><strong>Traduisez et envoyez</strong> le résultat en PDF.</span></li>
+            </ul>
+        </section>
+
+        <div class="auth-carte">
+            <div class="logo logo-grand auth-logo-mobile">
                 <span class="logo-icone" aria-hidden="true"></span>
                 <span class="logo-texte">Gemini Audio</span>
             </div>
-            <h1 id="auth-title" class="auth-titre">Connexion</h1>
-            <p class="auth-sous-titre">Transformez vos enregistrements en documents structurés.</p>
+            <div class="auth-onglets" role="group" aria-label="Connexion ou inscription">
+                <button type="button" id="auth-onglet-connexion" class="auth-onglet" aria-pressed="true">Connexion</button>
+                <button type="button" id="auth-onglet-inscription" class="auth-onglet" aria-pressed="false">Créer un compte</button>
+            </div>
+            <div>
+                <h1 id="auth-title" class="auth-titre">Connexion</h1>
+                <p id="auth-sous-titre" class="auth-sous-titre">Heureux de vous revoir. Connectez-vous pour retrouver vos documents.</p>
+            </div>
+
+            <div id="auth-google" class="pile" hidden>
+                <a href="/api/auth/google" class="btn btn-google btn-large">
+                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C.9 16.5 0 20.1 0 24s.9 7.5 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.3 0 11.7-2.1 15.6-5.8l-7.7-6c-2.1 1.4-4.9 2.3-7.9 2.3-6.3 0-11.6-4.1-13.5-9.9l-7.9 6.2C6.5 42.6 14.6 48 24 48z"/></svg>
+                    Continuer avec Google
+                </a>
+                <div class="separateur"><span>ou avec votre e-mail</span></div>
+            </div>
 
             <form id="auth-form" class="pile" novalidate>
                 <label class="champ">
                     <span class="champ-libelle">Adresse e-mail</span>
-                    <input type="email" id="auth-email" class="input" autocomplete="email" required>
+                    <span class="champ-saisie">
+                        <svg class="champ-icone" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+                        <input type="email" id="auth-email" class="input" autocomplete="email" placeholder="nom@exemple.fr" required>
+                    </span>
                 </label>
                 <label class="champ">
                     <span class="champ-libelle">Mot de passe</span>
-                    <input type="password" id="auth-password" class="input" autocomplete="current-password" required>
+                    <span class="champ-saisie">
+                        <svg class="champ-icone" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                        <input type="password" id="auth-password" class="input" autocomplete="current-password" placeholder="Votre mot de passe" required>
+                        <button type="button" id="auth-voir-mdp" class="champ-bouton" aria-label="Afficher le mot de passe" aria-pressed="false">
+                            <svg class="oeil-ouvert" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                            <svg class="oeil-ferme" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+                        </button>
+                    </span>
+                    <span id="auth-force" class="force-mdp" hidden><span class="force-mdp-barre"><span></span></span><span class="force-mdp-texte"></span></span>
                     <span id="auth-password-hint" class="champ-aide" hidden>8 caractères minimum.</span>
                 </label>
                 <button type="submit" id="auth-btn" class="btn btn-primaire btn-large">Se connecter</button>
             </form>
 
-            <div id="auth-google" class="pile" hidden>
-                <div class="separateur"><span>ou</span></div>
-                <a href="/api/auth/google" class="btn btn-secondaire btn-large">
-                    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.300 6.9-17.700z"/><path fill="#FBBC05" d="M10.500 28.600c-.5-1.400-.8-3-.8-4.600s.3-3.200.8-4.600l-7.900-6.200C.9 16.500 0 20.100 0 24s.9 7.500 2.600 10.800l7.900-6.200z"/><path fill="#34A853" d="M24 48c6.300 0 11.700-2.100 15.600-5.800l-7.700-6c-2.100 1.400-4.900 2.300-7.900 2.300-6.300 0-11.600-4.100-13.500-9.900l-7.900 6.200C6.500 42.600 14.600 48 24 48z"/></svg>
-                    Continuer avec Google
-                </a>
-            </div>
-
-            <div id="auth-message" class="message" role="status" aria-live="polite"></div>
+            <div id="auth-message" class="message message-auth" role="status" aria-live="polite"></div>
             <button id="auth-renvoyer" type="button" class="btn btn-secondaire btn-large" hidden>Renvoyer l'e-mail de confirmation</button>
 
             <p class="auth-bascule">
                 <span id="auth-switch-text">Pas encore de compte ?</span>
                 <button type="button" id="auth-switch-link" class="lien">Créer un compte</button>
+            </p>
+            <p class="auth-confiance">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                Vos enregistrements restent privés : vous seul y avez accès.
             </p>
         </div>
     </div>
