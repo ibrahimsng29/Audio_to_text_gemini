@@ -468,6 +468,8 @@ function viderDocument() {
     titreActuel = "Enregistrement";
     $('docTitre').textContent = "Aucun document ouvert";
     $('docMeta').textContent = "Enregistrez ou importez un audio : le résultat s'affichera ici.";
+    afficherIconeDocument(null);
+    $('document').classList.add('document-vide');
     resDiv.textContent = '';
     resDiv.removeAttribute('contenteditable');
     resDiv.dir = 'ltr';
@@ -492,10 +494,10 @@ function afficherDocument(item) {
     const audioSeul = estAudioSeul(item);
     const enCours = item.statut === STATUT_EN_COURS;
     $('docTitre').textContent = item.titre;
-    const morceaux = [libelleEtat(item), formaterDate(item.date)];
-    if (!item.aAudio) morceaux.push("sans audio");
-    $('docMeta').textContent = morceaux.filter(Boolean).join(' · ');
+    $('document').classList.remove('document-vide');
+    afficherIconeDocument(modeAffiche(item));
     resDiv.textContent = item.texte;
+    afficherMetaDocument(item);
     resDiv.dir = 'ltr';
     resDiv.dataset.placeholder = enCours
         ? "Analyse en cours… Vous pouvez quitter la page : le résultat sera enregistré et s'affichera ici."
@@ -519,12 +521,68 @@ function afficherDocument(item) {
     mettreAJourAffichageHistorique();
 }
 
+/** Format montré pour un élément : celui demandé pendant l'analyse, « audio » s'il n'est pas analysé. */
+function modeAffiche(item) {
+    if (estAudioSeul(item)) return MODE_AUDIO_SEUL;
+    return (item.statut === STATUT_EN_COURS && item.modeDemande) || item.mode;
+}
+
+/** Pictogramme du format dans l'en-tête du document (null : aucun document ouvert). */
+function afficherIconeDocument(mode) {
+    const zone = $('docIcone');
+    const connu = mode && ICONES_MODES[mode];
+    zone.className = `document-icone mode-${connu ? mode : 'vide'}`;
+    zone.replaceChildren(icone(connu ? ICONES_MODES[mode] : ['M12 3v2M12 19v2M5 12H3M21 12h-2', 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z'], 22));
+}
+
+/** Nombre de mots et durée de lecture du texte affiché (environ 230 mots par minute). */
+function texteStatistiques() {
+    const mots = (resDiv.innerText || resDiv.textContent || '').trim().split(/\s+/).filter(Boolean).length;
+    if (mots === 0) return '';
+    const minutes = Math.max(1, Math.round(mots / 230));
+    return `${mots.toLocaleString('fr-FR')} mot${mots > 1 ? 's' : ''} · ${minutes} min de lecture`;
+}
+
+/** Ligne d'informations sous le titre : format, date, audio, longueur du texte. */
+function afficherMetaDocument(item) {
+    const meta = $('docMeta');
+    meta.replaceChildren();
+    const puce = (classe, texte, traces) => {
+        const el = element('span', `puce-meta ${classe}`);
+        if (traces) el.appendChild(icone(traces, 13));
+        el.appendChild(document.createTextNode(texte));
+        meta.appendChild(el);
+        return el;
+    };
+    const mode = modeAffiche(item);
+    if (item.statut === STATUT_EN_COURS) puce('etiquette etiquette-cours', 'Analyse en cours');
+    else if (item.statut === STATUT_ERREUR) puce('etiquette etiquette-erreur', "Échec de l'analyse");
+    else puce(`puce-format mode-${ICONES_MODES[mode] ? mode : 'resume'}`, libelleEtat(item));
+    puce('', formaterDate(item.date), ['M12 7v5l3 2', 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z']);
+    if (!estAudioSeul(item)) {
+        puce('', item.aAudio ? 'Audio joint' : 'Sans audio', ['M9 18V5l12-2v13', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6z']);
+        const stats = puce('puce-stats', texteStatistiques());
+        stats.id = 'docStats';
+        stats.hidden = !stats.textContent;
+    }
+}
+
+/** Met à jour le nombre de mots pendant l'édition. */
+function majStatistiques() {
+    const stats = document.getElementById('docStats');
+    if (!stats) return;
+    stats.textContent = texteStatistiques();
+    stats.hidden = !stats.textContent;
+}
+
 /** Affiche un message dans la zone du document (pendant le traitement ou en cas d'erreur). */
 function messageDocument(titre, meta) {
     sauvegarderMaintenant();
     idActuel = null;
     $('docTitre').textContent = titre;
     $('docMeta').textContent = meta;
+    afficherIconeDocument(null);
+    $('document').classList.add('document-vide');
     resDiv.textContent = '';
     resDiv.removeAttribute('contenteditable');
     $('actionsContainer').hidden = true;
@@ -1100,6 +1158,7 @@ async function traduire() {
         if (data.success) {
             if (texteOriginal === null) texteOriginal = texteActuel;   // on garde la version d'origine
             resDiv.textContent = data.texteTraduit;
+            majStatistiques();
             resDiv.dir = langueCible === 'Arabe' ? 'rtl' : 'ltr';
             $('btnTexteOriginal').hidden = false;
             definirStatut(statutTrad, `Traduit en ${langueCible.toLowerCase()}.`);
@@ -1116,6 +1175,7 @@ async function traduire() {
 function revenirTexteOriginal() {
     if (texteOriginal === null) return;
     resDiv.textContent = texteOriginal;
+    majStatistiques();
     resDiv.dir = 'ltr';
     texteOriginal = null;
     $('btnTexteOriginal').hidden = true;
@@ -1124,8 +1184,10 @@ function revenirTexteOriginal() {
 }
 
 function retourBouton(btn, texte, libelle) {
-    btn.textContent = texte;
-    setTimeout(() => { btn.textContent = libelle; }, 2000);
+    const cible = btn.querySelector('.btn-libelle') || btn;   // garde l'icône du bouton
+    cible.textContent = texte;
+    btn.classList.add('btn-confirme');
+    setTimeout(() => { cible.textContent = libelle; btn.classList.remove('btn-confirme'); }, 2000);
 }
 
 function copier() {
@@ -1470,6 +1532,7 @@ function brancherEvenements() {
     // Document
     $('btnCopier').addEventListener('click', copier);
     resDiv.addEventListener('input', planifierSauvegarde);
+    resDiv.addEventListener('input', majStatistiques);
     lecteurAudio.addEventListener('loadedmetadata', corrigerDureeAudio);
     $('btnAnalyserAudio').addEventListener('click', analyserAudioSauvegarde);
     // Fusion haute précision : choix mémorisé
