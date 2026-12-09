@@ -194,25 +194,29 @@
                         <span class="orbe-sphere" aria-hidden="true"><canvas id="orbeCanvas"></canvas></span>
                         <span class="libelle">Enregistrer</span>
                     </button>
-                    <h2 id="titreCapture" class="capture-titre">Votre voix devient un document</h2>
+                    <h2 id="titreCapture" class="capture-titre">Votre voix devient <em>un document</em></h2>
                     <p id="sousCapture" class="capture-sous">Touchez l'orbe pour enregistrer, ou importez un fichier. L'audio est toujours sauvegardé automatiquement.</p>
                     <label id="zoneDepot" class="depot">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
+                        <span class="depot-icone"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg></span>
                         <span>Importer ou glisser un fichier</span>
                         <input type="file" id="inputFileAudio" accept="audio/*,video/*" class="sr-only">
                     </label>
                     <span class="capture-aide">MP3, M4A, WAV, MP4… jusqu'à <span id="tailleMaxTexte">500 Mo</span></span>
+                    <p class="capture-section" aria-hidden="true">Format du résultat</p>
                     <div class="pastilles" role="group" aria-label="Format du résultat" id="choixMode">
-                        <button type="button" class="pastille" data-mode="resume" aria-pressed="true">Résumé</button>
-                        <button type="button" class="pastille" data-mode="cours" aria-pressed="false">Cours + quiz</button>
-                        <button type="button" class="pastille" data-mode="reunion" aria-pressed="false">Réunion</button>
-                        <button type="button" class="pastille" data-mode="bullet" aria-pressed="false">Puces</button>
-                        <button type="button" class="pastille" data-mode="todo" aria-pressed="false">Tâches</button>
-                        <button type="button" class="pastille" data-mode="brut" aria-pressed="false">Transcription brute</button>
+                        <button type="button" class="pastille" data-mode="resume" aria-pressed="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>Résumé</button>
+                        <button type="button" class="pastille" data-mode="cours" aria-pressed="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/></svg>Cours + quiz</button>
+                        <button type="button" class="pastille" data-mode="reunion" aria-pressed="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1"/><circle cx="9" cy="7" r="3"/><path d="M22 19v-1a4 4 0 0 0-3-3.9M16 4.1a3 3 0 0 1 0 5.8"/></svg>Réunion</button>
+                        <button type="button" class="pastille" data-mode="bullet" aria-pressed="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>Puces</button>
+                        <button type="button" class="pastille" data-mode="todo" aria-pressed="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg>Tâches</button>
+                        <button type="button" class="pastille" data-mode="brut" aria-pressed="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></svg>Transcription brute</button>
                     </div>
                     <label class="option-precision" title="Deux modèles transcrivent chaque segment, puis un troisième fusionne et corrige le tout. Plus fiable, mais plus lent et consomme plus de quota gratuit.">
                         <input type="checkbox" id="caseHautePrecision">
-                        <span>Fusion haute précision (multi-modèles)</span>
+                        <span class="option-precision-texte">
+                            <span>Fusion haute précision</span>
+                            <span class="option-precision-aide">Plusieurs modèles, plus fiable mais plus lent</span>
+                        </span>
                     </label>
                     <p id="statut" class="statut" role="status" aria-live="polite"></p>
 
