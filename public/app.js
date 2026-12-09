@@ -114,13 +114,49 @@ function messageAuth(texte, type = 'erreur') {
 function basculerModeAuth() {
     modeInscription = !modeInscription;
     $('auth-title').textContent = modeInscription ? "Créer un compte" : "Connexion";
+    $('auth-sous-titre').textContent = modeInscription
+        ? "Quelques secondes suffisent. Vous recevrez un e-mail pour confirmer votre adresse."
+        : "Heureux de vous revoir. Connectez-vous pour retrouver vos documents.";
+    $('auth-onglet-connexion').setAttribute('aria-pressed', String(!modeInscription));
+    $('auth-onglet-inscription').setAttribute('aria-pressed', String(modeInscription));
+    $('auth-password').placeholder = modeInscription ? "8 caractères minimum" : "Votre mot de passe";
+    majForceMotDePasse();
     $('auth-btn').textContent = modeInscription ? "Créer mon compte" : "Se connecter";
     $('auth-switch-text').textContent = modeInscription ? "Déjà un compte ?" : "Pas encore de compte ?";
     $('auth-switch-link').textContent = modeInscription ? "Se connecter" : "Créer un compte";
     $('auth-password').autocomplete = modeInscription ? "new-password" : "current-password";
-    $('auth-password-hint').hidden = !modeInscription;
+    $('auth-password-hint').hidden = true;
     $('auth-message').textContent = "";
     $('auth-renvoyer').hidden = true;
+}
+
+/** Indicateur de solidité du mot de passe (inscription seulement). */
+function majForceMotDePasse() {
+    const zone = $('auth-force');
+    const mdp = $('auth-password').value;
+    zone.hidden = !modeInscription || !mdp;
+    if (zone.hidden) return;
+    let points = 0;
+    if (mdp.length >= 8) points++;
+    if (mdp.length >= 12) points++;
+    if (/[a-z]/.test(mdp) && /[A-Z]/.test(mdp)) points++;
+    if (/\d/.test(mdp)) points++;
+    if (/[^A-Za-z0-9]/.test(mdp)) points++;
+    const niveau = mdp.length < 8 ? 0 : Math.min(3, Math.ceil(points / 1.7));
+    const [libelle, classe] = [["Trop court (8 caractères minimum)", 'faible'], ["Correct", 'moyen'], ["Solide", 'bon'], ["Très solide", 'fort']][niveau];
+    zone.className = `force-mdp ${classe}`;
+    zone.querySelector('.force-mdp-barre span').style.width = `${[15, 45, 75, 100][niveau]}%`;
+    zone.querySelector('.force-mdp-texte').textContent = libelle;
+}
+
+function basculerAffichageMotDePasse() {
+    const champ = $('auth-password');
+    const visible = champ.type === 'password';
+    champ.type = visible ? 'text' : 'password';
+    const btn = $('auth-voir-mdp');
+    btn.setAttribute('aria-pressed', String(visible));
+    btn.setAttribute('aria-label', visible ? "Masquer le mot de passe" : "Afficher le mot de passe");
+    champ.focus();
 }
 
 async function gererConnexion() {
@@ -132,6 +168,8 @@ async function gererConnexion() {
 
     const btn = $('auth-btn');
     btn.disabled = true;
+    btn.classList.add('chargement');
+    $('auth-message').textContent = '';
     $('auth-renvoyer').hidden = true;
     try {
         const response = await fetch(modeInscription ? '/api/register' : '/api/login', {
@@ -155,12 +193,14 @@ async function gererConnexion() {
             localStorage.setItem('gemini_token', data.token);
             localStorage.setItem('gemini_email', data.email);
             $('auth-password').value = '';
+            if ($('auth-password').type !== 'password') basculerAffichageMotDePasse();   // re-masqué pour la prochaine fois
             demarrerApplication();
         }
     } catch {
         messageAuth("Erreur de connexion au serveur.");
     } finally {
         btn.disabled = false;
+        btn.classList.remove('chargement');
     }
 }
 
@@ -1476,6 +1516,10 @@ function brancherEvenements() {
     $('auth-form').addEventListener('submit', (e) => { e.preventDefault(); gererConnexion(); });
     $('auth-switch-link').addEventListener('click', basculerModeAuth);
     $('auth-renvoyer').addEventListener('click', renvoyerVerification);
+    $('auth-onglet-connexion').addEventListener('click', () => { if (modeInscription) basculerModeAuth(); });
+    $('auth-onglet-inscription').addEventListener('click', () => { if (!modeInscription) basculerModeAuth(); });
+    $('auth-voir-mdp').addEventListener('click', basculerAffichageMotDePasse);
+    $('auth-password').addEventListener('input', majForceMotDePasse);
 
     // Navigation
     $('btnToggleSidebar').addEventListener('click', () => definirSidebar(!$('sidebar').classList.contains('ouverte')));
