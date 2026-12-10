@@ -800,15 +800,6 @@ a.btn { text-decoration: none; }
 .document-actions .btn-secondaire { background: transparent; border-color: transparent; }
 .document-actions .btn-secondaire:hover:not(:disabled) { background: var(--surface-2); border-color: var(--bord); }
 .btn-confirme { color: var(--ok) !important; }
-.groupe-traduction {
-    display: flex; align-items: center; gap: 4px; padding-left: 12px; border-radius: 999px;
-    background: var(--surface); border: 1px solid var(--bord); color: var(--discret);
-}
-.groupe-traduction-icone { flex: none; }
-.groupe-traduction .select { height: 34px; border: 0; background: transparent; padding: 0 6px; }
-.groupe-traduction .select:focus { box-shadow: none; }
-.groupe-traduction .btn { height: 34px; }
-
 .panneau-pdf {
     display: flex; flex-direction: column; gap: 18px;
     padding: 20px 28px 22px; border-bottom: 1px solid var(--bord);
@@ -908,6 +899,120 @@ a.btn { text-decoration: none; }
 .pdf-pied { display: flex; align-items: center; justify-content: flex-end; gap: 14px; flex-wrap: wrap; }
 .pdf-statut { flex: 1 1 200px; margin: 0; }
 .pdf-statut.succes::before { content: '✓ '; font-weight: 800; }
+
+/* ---------- Traduction ---------- */
+.panneau-traduction {
+    display: flex; flex-direction: column; gap: 18px;
+    padding: 20px 28px 22px; border-bottom: 1px solid var(--bord);
+    background:
+        radial-gradient(60% 80% at 0% 0%, rgba(120, 196, 255, 0.08), transparent 70%),
+        linear-gradient(180deg, rgba(10, 7, 20, 0.5), rgba(10, 7, 20, 0.25));
+    animation: panneau-ouverture 0.2s ease-out;
+}
+.trad-entete-icone { color: #78C4FF; background: rgba(120, 196, 255, 0.12); border-color: rgba(120, 196, 255, 0.28); }
+.langues-champ { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.langues-champ legend { padding: 0; margin-bottom: 10px; }
+.langues { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.langue {
+    position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 9px; min-width: 0;
+    padding: 11px 12px 10px; border-radius: 14px; cursor: pointer;
+    background: var(--surface); border: 1px solid var(--bord);
+    transition: border-color 0.15s, background 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.langue:hover { border-color: var(--bord-2); background: var(--surface-2); transform: translateY(-1px); }
+.langue-code {
+    flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+    font-size: 11.5px; font-weight: 800; letter-spacing: 0.04em; color: var(--texte-2);
+    background: rgba(255, 255, 255, 0.06); border: 1px solid var(--bord);
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.langue-noms { min-width: 0; max-width: 100%; display: flex; flex-direction: column; line-height: 1.25; }
+.langue-natif { font-size: 13.5px; font-weight: 700; color: var(--texte); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.langue-fr { font-size: 11.5px; color: var(--discret); }
+.langue-etat {
+    position: absolute; top: 8px; right: 8px; padding: 1px 7px; border-radius: 999px;
+    font-size: 10px; font-weight: 800; letter-spacing: 0.02em;
+}
+.langue-etat:empty { display: none; }
+.langue.prete .langue-etat { color: var(--encre); background: var(--ok); }
+.langue.affichee .langue-etat { color: var(--encre); background: #78C4FF; }
+/* Langue sélectionnée */
+.langue:has(input:checked) {
+    border-color: rgba(120, 196, 255, 0.6);
+    background: linear-gradient(150deg, rgba(120, 196, 255, 0.16), rgba(182, 156, 255, 0.08)), var(--surface);
+    box-shadow: 0 0 0 1px rgba(120, 196, 255, 0.25), 0 10px 26px rgba(0, 0, 0, 0.25);
+}
+.langue:has(input:checked) .langue-code {
+    color: var(--encre); background: linear-gradient(135deg, #9AD4FF, var(--lilas)); border-color: transparent;
+}
+.langue:has(input:focus-visible) { outline: 2px solid rgba(120, 196, 255, 0.7); outline-offset: 2px; }
+.panneau-traduction .pdf-pied .btn { gap: 8px; }
+.trad-statut.erreur { color: var(--erreur); }
+.trad-statut.erreur::before { content: '! '; font-weight: 800; }
+#btnReessayerTraduction { color: var(--corail); border-color: rgba(255, 122, 138, 0.4); background: rgba(255, 122, 138, 0.08); }
+#btnReessayerTraduction:hover:not(:disabled) { border-color: var(--corail); background: rgba(255, 122, 138, 0.14); }
+.trad-statut.info { color: var(--discret); }
+.trad-statut.info::before {
+    content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%;
+    background: #78C4FF; animation: pulsation 1s ease-in-out infinite;
+}
+
+/* Bandeau au-dessus d'un texte traduit */
+.bandeau-traduction, .panneau-traduction { scroll-margin-top: calc(var(--hauteur-topbar) + 12px); }
+.bandeau-traduction {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    margin-bottom: 18px; padding: 10px 10px 10px 12px; border-radius: 16px;
+    background: linear-gradient(100deg, rgba(120, 196, 255, 0.12), rgba(182, 156, 255, 0.06) 60%, transparent), var(--surface);
+    border: 1px solid rgba(120, 196, 255, 0.28);
+    animation: panneau-ouverture 0.25s ease-out;
+}
+.bandeau-trad-code {
+    flex: none; width: 36px; height: 36px; border-radius: 11px; display: grid; place-items: center;
+    font-size: 12px; font-weight: 800; letter-spacing: 0.04em; color: var(--encre);
+    background: linear-gradient(135deg, #9AD4FF, var(--lilas));
+}
+.bandeau-trad-texte { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.bandeau-trad-texte strong { font-size: 14px; color: var(--texte); }
+.bandeau-trad-texte span { font-size: 12px; color: var(--discret); }
+.bandeau-trad-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.bandeau-trad-actions .btn { gap: 6px; }
+#btnOuvrirTraduction[aria-expanded="true"] { color: #CFEAFF; background: rgba(120, 196, 255, 0.14); border-color: rgba(120, 196, 255, 0.4); }
+#btnComparer[aria-pressed="true"] { color: #CFEAFF; border-color: rgba(120, 196, 255, 0.55); background: rgba(120, 196, 255, 0.14); }
+
+/* Textes : simple, ou original et traduction côte à côte */
+.zone-textes { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.colonne-texte { min-width: 0; }
+.colonne-source, .colonne-libelle { display: none; }
+.zone-textes.comparaison .colonne-source { display: block; }
+.zone-textes.comparaison .colonne-libelle {
+    display: flex; align-items: center; gap: 8px; margin: 0 0 12px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--discret);
+}
+.colonne-code {
+    padding: 2px 6px; border-radius: 6px; font-size: 10px; letter-spacing: 0.04em;
+    color: var(--texte-2); background: rgba(255, 255, 255, 0.07); border: 1px solid var(--bord);
+}
+.colonne-principale .colonne-code { color: var(--encre); background: #9AD4FF; border-color: transparent; }
+.texte-source {
+    white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; line-height: 1.8; color: var(--discret);
+    padding: 14px 16px; border-radius: 14px; background: rgba(10, 7, 20, 0.35); border: 1px solid var(--bord);
+    max-height: 70vh; overflow-y: auto;
+}
+.zone-textes.comparaison .document-texte {
+    margin: 0; padding: 14px 16px; border-radius: 14px; max-width: none;
+    background: rgba(120, 196, 255, 0.04); box-shadow: inset 0 0 0 1px rgba(120, 196, 255, 0.18);
+}
+@media (min-width: 1100px) {
+    .zone-textes.comparaison { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* Pendant la traduction : reflet qui balaie le texte */
+.zone-textes.en-traduction .document-texte { opacity: 0.45; pointer-events: none; transition: opacity 0.2s; }
+.zone-textes.en-traduction::after {
+    content: ''; position: absolute; inset: 0; border-radius: 14px; pointer-events: none;
+    background: linear-gradient(100deg, transparent 20%, rgba(120, 196, 255, 0.16) 45%, rgba(182, 156, 255, 0.12) 55%, transparent 80%);
+    background-size: 250% 100%; animation: reflet-traduction 1.4s linear infinite;
+}
+@keyframes reflet-traduction { from { background-position: 150% 0; } to { background-position: -100% 0; } }
 
 @keyframes panneau-ouverture { from { opacity: 0; transform: translateY(-4px); } }
 
@@ -1035,10 +1140,15 @@ a.btn { text-decoration: none; }
     .document-entete { padding: 18px 18px 14px; }
     .document-titre { font-size: 19px; }
     .document-actions { width: 100%; border-radius: 20px; }
-    .document-actions > .btn, .groupe-traduction { flex: 1 1 auto; }
+    .document-actions > .btn { flex: 1 1 auto; }
     .document-icone { width: 42px; height: 42px; border-radius: 13px; }
-    .groupe-traduction .select { flex: 1; }
-    .panneau-pdf, .lecteur, .panneau-analyse { padding: 14px 18px; }
+    .panneau-pdf, .panneau-traduction, .lecteur, .panneau-analyse { padding: 14px 18px; }
+    .langues { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .langue { flex-direction: row; align-items: center; gap: 10px; padding: 9px 10px; }
+    .langue-etat { top: -7px; }
+    .panneau-traduction .pdf-pied .btn { width: 100%; }
+    .bandeau-trad-actions { width: 100%; }
+    .bandeau-trad-actions .btn { flex: 1; padding: 0 10px; }
     .panneau-analyse-actions { width: 100%; }
     .panneau-analyse-actions .select { flex: 1; }
     .panneau-pdf .pdf-pied .btn { width: 100%; }
