@@ -1215,6 +1215,22 @@ const LANGUES_TRADUCTION = [
 const langueParNom = (nom) => LANGUES_TRADUCTION.find(l => l.nom === nom) || LANGUES_TRADUCTION[0];
 let traductionsDocument = new Map();   // langue → texte traduit, pour le document ouvert
 let langueAffichee = null;             // langue de la traduction affichée (null : original)
+let langueEchouee = null;              // langue de la dernière traduction en échec (bouton « Réessayer »)
+
+/** Affiche ou masque « Réessayer » après un échec de traduction. */
+function definirEchecTraduction(langue) {
+    langueEchouee = langue;
+    $('btnReessayerTraduction').hidden = !langue;
+    $('btnTraduire').hidden = Boolean(langue);   // « Réessayer » fait la même chose : un seul bouton
+}
+
+/** Relance la traduction qui a échoué, dans la même langue. */
+function reessayerTraduction() {
+    if (!langueEchouee) return;
+    const radio = document.querySelector(`input[name="langueCible"][value="${CSS.escape(langueEchouee)}"]`);
+    if (radio) radio.checked = true;
+    traduire();
+}
 
 function langueChoisie() {
     return document.querySelector('input[name="langueCible"]:checked')?.value || 'Anglais';
@@ -1230,7 +1246,11 @@ function construireChoixLangues() {
         carte.dataset.langue = l.nom;
         const radio = element('input', 'sr-only');
         radio.type = 'radio'; radio.name = 'langueCible'; radio.value = l.nom; radio.checked = l.nom === initiale;
-        radio.addEventListener('change', () => { ecrireStockageLocal('gemini_langue', l.nom); majChoixLangues(); });
+        radio.addEventListener('change', () => {
+            ecrireStockageLocal('gemini_langue', l.nom);
+            if (langueEchouee && langueEchouee !== l.nom) { definirEchecTraduction(null); definirStatut($('statutTraduction'), ''); }
+            majChoixLangues();
+        });
         const natif = element('span', 'langue-natif', l.natif);
         natif.lang = l.lang;
         if (l.rtl) natif.dir = 'rtl';
@@ -1286,6 +1306,7 @@ function reinitialiserTraduction() {
     langueAffichee = null;
     resDiv.removeAttribute('lang');
     definirStatut($('statutTraduction'), '');
+    definirEchecTraduction(null);
     definirComparaison(false);
     majBandeauTraduction();
     majChoixLangues();
@@ -1343,6 +1364,7 @@ async function traduire() {
     const source = texteOriginal ?? texteResultat();
     if (!source) return;
     const idDocument = idActuel;
+    definirEchecTraduction(null);
 
     const btn = $('btnTraduire');
     btn.dataset.enCours = '1';
@@ -1366,10 +1388,13 @@ async function traduire() {
                 $('bandeauTraduction').scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
         } else {
-            definirStatut(statutTrad, data.error || "Erreur de traduction.", 'erreur');
+            definirStatut(statutTrad, data.error || "La traduction a échoué.", 'erreur');
+            definirEchecTraduction(langueCible);
         }
     } catch {
-        if (token()) definirStatut(statutTrad, "Erreur réseau : vérifiez votre connexion et réessayez.", 'erreur');
+        if (idActuel !== idDocument || !token()) return;
+        definirStatut(statutTrad, "Erreur réseau : vérifiez votre connexion.", 'erreur');
+        definirEchecTraduction(langueCible);
     } finally {
         delete btn.dataset.enCours;
         btn.classList.remove('chargement');
@@ -1857,6 +1882,7 @@ function brancherEvenements() {
     $('btnOuvrirTraduction').addEventListener('click', basculerPanneauTraduction);
     $('btnFermerTraduction').addEventListener('click', () => { fermerPanneauTraduction(); $('btnOuvrirTraduction').focus(); });
     $('btnTraduire').addEventListener('click', traduire);
+    $('btnReessayerTraduction').addEventListener('click', reessayerTraduction);
     $('btnAutreLangue').addEventListener('click', () => {
         if ($('panneauTraduction').hidden) basculerPanneauTraduction();
         $('panneauTraduction').scrollIntoView({ behavior: 'smooth', block: 'nearest' });

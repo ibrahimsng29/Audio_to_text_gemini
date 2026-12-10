@@ -947,6 +947,10 @@ a.btn { text-decoration: none; }
 }
 .langue:has(input:focus-visible) { outline: 2px solid rgba(120, 196, 255, 0.7); outline-offset: 2px; }
 .panneau-traduction .pdf-pied .btn { gap: 8px; }
+.trad-statut.erreur { color: var(--erreur); }
+.trad-statut.erreur::before { content: '! '; font-weight: 800; }
+#btnReessayerTraduction { color: var(--corail); border-color: rgba(255, 122, 138, 0.4); background: rgba(255, 122, 138, 0.08); }
+#btnReessayerTraduction:hover:not(:disabled) { border-color: var(--corail); background: rgba(255, 122, 138, 0.14); }
 .trad-statut.info { color: var(--discret); }
 .trad-statut.info::before {
     content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%;
