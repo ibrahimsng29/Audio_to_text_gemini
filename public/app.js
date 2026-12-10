@@ -346,6 +346,27 @@ function reinitialiserEspaceTravail() {
     mettreAJourAffichageHistorique();
 }
 
+/** Ce qui serait perdu si la page se fermait maintenant (null : rien). */
+function travailNonSauvegarde() {
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') return "L'enregistrement en cours sera perdu.";
+    if (requeteEnCours && !requeteEnCours.suivi && !televersementTermine) return "L'envoi du fichier en cours sera interrompu.";
+    return null;   // une analyse déjà envoyée continue sur le serveur : rien à perdre
+}
+
+/** Avertit avant de recharger ou fermer la page pendant un enregistrement ou un envoi. */
+function avertirAvantFermeture(e) {
+    if (!travailNonSauvegarde()) return;
+    e.preventDefault();
+    e.returnValue = '';   // le navigateur affiche son propre message de confirmation
+}
+
+/** Déconnexion depuis le menu : confirmation si un enregistrement ou un envoi serait perdu. */
+function demanderDeconnexion() {
+    const perte = travailNonSauvegarde();
+    if (perte && !confirm(`${perte} Se déconnecter quand même ?`)) return;
+    seDeconnecter();
+}
+
 function seDeconnecter() {
     sauvegarderMaintenant();   // dernières modifications, avec le jeton encore valide
     localStorage.removeItem('gemini_token');
@@ -2048,7 +2069,8 @@ function brancherEvenements() {
         definirSidebar(false);
         window.scrollTo({ top: 0, behavior: 'smooth' });
     });
-    $('btnDeconnexion').addEventListener('click', seDeconnecter);
+    $('btnDeconnexion').addEventListener('click', demanderDeconnexion);
+    window.addEventListener('beforeunload', avertirAvantFermeture);
     document.addEventListener('click', (e) => {
         if (!$('menuCompte').hidden && !$('menuCompte').contains(e.target)) fermerMenuCompte();
     });
