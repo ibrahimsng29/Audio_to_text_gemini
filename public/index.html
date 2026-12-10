@@ -384,21 +384,33 @@
                     </div>
 
                     <div id="panneauAnalyse" class="panneau-analyse" hidden>
-                        <p id="panneauAnalyseTexte" class="panneau-analyse-texte">Cet audio est sauvegardé mais n'a pas encore été analysé. Choisissez un format pour le transformer en document.</p>
-                        <div class="panneau-analyse-actions">
-                            <select id="selectModeAnalyse" class="select select-petit" aria-label="Format de l'analyse">
-                                <option value="resume">Résumé</option>
-                                <option value="cours">Cours + quiz</option>
-                                <option value="reunion">Réunion</option>
-                                <option value="bullet">Puces</option>
-                                <option value="todo">Tâches</option>
-                                <option value="brut">Transcription brute</option>
-                            </select>
-                            <label class="option-precision option-precision-petite">
+                        <div class="pdf-entete">
+                            <span id="analyseIcone" class="pdf-entete-icone analyse-entete-icone"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z"/></svg></span>
+                            <div class="pdf-entete-texte">
+                                <h2 id="analyseTitre" class="pdf-titre">Transformer cet audio en document</h2>
+                                <p id="panneauAnalyseTexte" class="pdf-sous-titre">L'audio est sauvegardé. Choisissez un format : Gemini transcrit puis structure le texte.</p>
+                            </div>
+                        </div>
+                        <p id="analyseErreur" class="analyse-erreur" role="alert" hidden>
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+                            <span id="analyseErreurTexte"></span>
+                        </p>
+                        <fieldset class="langues-champ">
+                            <legend class="champ-libelle">Format du document</legend>
+                            <div id="choixModeAnalyse" class="formats-analyse"></div>
+                        </fieldset>
+                        <div class="analyse-pied">
+                            <label class="option-precision">
                                 <input type="checkbox" id="caseHautePrecisionAnalyse">
-                                <span>Haute précision</span>
+                                <span class="option-precision-texte">
+                                    <span>Fusion haute précision</span>
+                                    <span class="option-precision-aide">Plusieurs modèles, plus fiable mais plus lent</span>
+                                </span>
                             </label>
-                            <button id="btnAnalyserAudio" class="btn btn-primaire btn-petit">Analyser</button>
+                            <button id="btnAnalyserAudio" class="btn btn-primaire">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z"/></svg>
+                                <span id="btnAnalyserLibelle">Analyser</span>
+                            </button>
                         </div>
                     </div>
 
