@@ -156,7 +156,7 @@ npm test
 | GET | `/api/config` | Options de connexion proposées (`google` : vrai ou faux). |
 | GET | `/api/auth/google` | Redirige vers Google ; au retour (`/api/auth/google/callback`), remet un code à usage unique (`/#connexion=…`) ou redirige vers `/?google=erreur`, `annule`, `email`, `conflit`, `liaison`. |
 | POST | `/api/auth/google/session` | Échange le code à usage unique (`{ code }`) contre la session (`token`, `email`). |
-| GET | `/api/moi` | E-mail et espace de stockage utilisé. |
+| GET | `/api/moi` | E-mail, connexion Google, date d'inscription, nombre de documents et d'audios, espace de stockage utilisé. |
 | POST | `/api/uploads` | `{ taille, mime }` : commence un envoi par morceaux, renvoie `uploadId` et `tailleMorceau`. |
 | PUT | `/api/uploads/:uploadId` | Un morceau (`application/octet-stream`, en-tête `X-Offset`). 409 avec `recu` si la position est incorrecte. |
 | GET | `/api/uploads/:uploadId` | Octets déjà reçus (reprise après une coupure). |

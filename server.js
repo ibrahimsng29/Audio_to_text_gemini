@@ -690,12 +690,19 @@ app.post('/api/auth/google/session', limiteAuth, async (req, res, next) => {
 // Informations du compte connecté (dont l'espace de stockage utilisé)
 app.get('/api/moi', verifierToken, async (req, res, next) => {
     try {
-        const compte = await User.findById(req.user.id).select('googleId').lean();
+        const [compte, utilise, documents, audios] = await Promise.all([
+            User.findById(req.user.id).select('googleId dateCreation').lean(),
+            espaceUtilise(req.user.id),
+            Transcription.countDocuments({ userId: req.user.id, mode: { $ne: MODE_AUDIO_SEUL } }),
+            Transcription.countDocuments({ userId: req.user.id, mode: MODE_AUDIO_SEUL })
+        ]);
         res.json({
             success: true,
             email: req.user.email,
             google: Boolean(compte?.googleId), // affiche le badge « Compte Google » dans le menu
-            stockage: { utilise: await espaceUtilise(req.user.id), maximum: STOCKAGE_MAX_UTILISATEUR }
+            dateCreation: compte?.dateCreation || null,
+            statistiques: { documents, audios },   // audios : sauvegardés mais pas encore analysés
+            stockage: { utilise, maximum: STOCKAGE_MAX_UTILISATEUR }
         });
     } catch (error) {
         next(error);
