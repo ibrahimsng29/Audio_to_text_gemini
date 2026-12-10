@@ -7,6 +7,7 @@
 
 // --- ÉTAT ---
 let mediaRecorder = null, fluxMicro = null, audioChunks = [];
+let micCoupe = false;            // le micro s'est arrêté tout seul pendant l'enregistrement
 let minuterieEnregistrement = null, debutEnregistrement = 0;
 let historiqueTranscriptions = [];
 let historiqueEncorePlus = false;
@@ -306,6 +307,7 @@ function demarrerApplication() {
 
     chargerHistoriqueDepuisBDD();
     actualiserStockage();
+    afficherEnregistrementsRecuperables();
 }
 
 /** « Bonjour, Prénom » selon l'heure, le prénom étant tiré de l'adresse e-mail. */
@@ -326,6 +328,11 @@ function reinitialiserEspaceTravail() {
     }
     arreterMicro();
     arreterMinuterie();
+    libererEcran();
+    sauvegardeEnCours = null;      // ce qui est déjà écrit reste sur l'appareil, pour ce compte seulement
+    idSauvegardeEnvoyee = null;
+    $('enregistrementsRecuperes').replaceChildren();
+    $('enregistrementsRecuperes').hidden = true;
     reinitialiserBoutonEnregistrer();
     historiqueTranscriptions = [];
     historiqueEncorePlus = false;
@@ -348,7 +355,11 @@ function reinitialiserEspaceTravail() {
 
 /** Ce qui serait perdu si la page se fermait maintenant (null : rien). */
 function travailNonSauvegarde() {
-    if (mediaRecorder && mediaRecorder.state !== 'inactive') return "L'enregistrement en cours sera perdu.";
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        return sauvegardeEnCours?.ok
+            ? "L'enregistrement en cours sera arrêté (ce qui est déjà enregistré reste sur cet appareil)."
+            : "L'enregistrement en cours sera perdu.";
+    }
     if (requeteEnCours && !requeteEnCours.suivi && !televersementTermine) return "L'envoi du fichier en cours sera interrompu.";
     return null;   // une analyse déjà envoyée continue sur le serveur : rien à perdre
 }
@@ -1062,6 +1073,217 @@ function annulerAnalyse() {
 }
 
 // =========================================================
+// SAUVEGARDE LOCALE DES ENREGISTREMENTS (IndexedDB)
+// Chaque seconde d'audio est écrite sur l'appareil pendant l'enregistrement : un rechargement,
+// un onglet fermé ou une coupure ne font rien perdre. L'enregistrement est effacé de l'appareil
+// une fois reçu par le serveur.
+// =========================================================
+const BaseLocale = (() => {
+    let ouverture = null;
+    const requete = (r) => new Promise((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+    const fin = (t) => new Promise((ok, ko) => { t.oncomplete = () => ok(); t.onerror = t.onabort = () => ko(t.error); });
+    const plageMorceaux = (id) => IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
+
+    function ouvrir() {
+        if (!window.indexedDB) return Promise.reject(new Error("IndexedDB indisponible"));
+        ouverture ??= new Promise((ok, ko) => {
+            const r = indexedDB.open('gemini-audio', 1);
+            r.onupgradeneeded = () => {
+                r.result.createObjectStore('enregistrements', { keyPath: 'id' });
+                r.result.createObjectStore('morceaux', { keyPath: ['id', 'n'] });
+            };
+            r.onsuccess = () => ok(r.result);
+            r.onerror = () => { ouverture = null; ko(r.error); };
+        });
+        return ouverture;
+    }
+
+    return {
+        /** Écrit un morceau (en ArrayBuffer : plus sûr que Blob sur Safari) et met à jour la fiche. */
+        async ajouter(meta, n, donnees) {
+            const db = await ouvrir();
+            const t = db.transaction(['enregistrements', 'morceaux'], 'readwrite');
+            t.objectStore('morceaux').put({ id: meta.id, n, donnees });
+            t.objectStore('enregistrements').put(meta);
+            return fin(t);
+        },
+        async majFiche(meta) {
+            const db = await ouvrir();
+            const t = db.transaction('enregistrements', 'readwrite');
+            t.objectStore('enregistrements').put(meta);
+            return fin(t);
+        },
+        async lister(email) {
+            const db = await ouvrir();
+            const fiches = await requete(db.transaction('enregistrements').objectStore('enregistrements').getAll());
+            return fiches.filter(f => f.email === email && f.taille > 0).sort((a, b) => b.debut - a.debut);
+        },
+        async lireAudio(fiche) {
+            const db = await ouvrir();
+            const morceaux = await requete(db.transaction('morceaux').objectStore('morceaux').getAll(plageMorceaux(fiche.id)));
+            morceaux.sort((a, b) => a.n - b.n);
+            return new Blob(morceaux.map(m => m.donnees), { type: fiche.mime });
+        },
+        async supprimer(id) {
+            const db = await ouvrir();
+            const t = db.transaction(['enregistrements', 'morceaux'], 'readwrite');
+            t.objectStore('enregistrements').delete(id);
+            t.objectStore('morceaux').delete(plageMorceaux(id));
+            return fin(t);
+        }
+    };
+})();
+
+let sauvegardeEnCours = null;   // { fiche, chaine, n, ok } de l'enregistrement en cours
+let idSauvegardeEnvoyee = null; // enregistrement local en cours d'envoi (masqué de la liste à récupérer)
+
+/** Ouvre une sauvegarde locale pour un nouvel enregistrement. */
+function commencerSauvegardeLocale(mime) {
+    const fiche = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        email: localStorage.getItem('gemini_email') || '', mime, debut: Date.now(), duree: 0, taille: 0
+    };
+    sauvegardeEnCours = { fiche, chaine: Promise.resolve(), n: 0, ok: true };
+    // Demande au navigateur de ne pas effacer ces données en cas de manque de place.
+    navigator.storage?.persist?.().catch(() => {});
+    return sauvegardeEnCours;
+}
+
+/** Ajoute un morceau à la sauvegarde ; les écritures sont faites dans l'ordre, l'une après l'autre. */
+function sauvegarderMorceau(sauvegarde, morceau) {
+    if (!sauvegarde?.ok) return;
+    const n = sauvegarde.n++;
+    sauvegarde.chaine = sauvegarde.chaine.then(async () => {
+        if (!sauvegarde.ok) return;
+        const donnees = await morceau.arrayBuffer();
+        sauvegarde.fiche.duree = Date.now() - sauvegarde.fiche.debut;
+        sauvegarde.fiche.taille += donnees.byteLength;
+        await BaseLocale.ajouter(sauvegarde.fiche, n, donnees);
+        if (n === 0 && mediaRecorder?.state === 'recording') {
+            definirStatut(statut, "Enregistrement en cours… sauvegardé au fur et à mesure sur cet appareil.");
+        }
+    }).catch((erreur) => {
+        // Navigation privée, espace plein… : l'enregistrement continue, gardé en mémoire seulement.
+        console.warn("Sauvegarde locale impossible :", erreur);
+        sauvegarde.ok = false;
+    });
+}
+
+/** Efface une sauvegarde locale (après réception par le serveur, ou à la demande). */
+async function oublierSauvegardeLocale(id, chaine = Promise.resolve()) {
+    try {
+        await chaine;   // attend les dernières écritures pour ne pas laisser de morceau orphelin
+        await BaseLocale.supprimer(id);
+    } catch (erreur) {
+        console.warn("Suppression de la sauvegarde locale impossible :", erreur);
+    }
+}
+
+/** Liste des enregistrements gardés sur l'appareil mais jamais reçus par le serveur. */
+async function afficherEnregistrementsRecuperables() {
+    const zone = $('enregistrementsRecuperes');
+    let fiches = [];
+    try {
+        fiches = await BaseLocale.lister(localStorage.getItem('gemini_email') || '');
+    } catch { /* IndexedDB indisponible : rien à proposer */ }
+    const actif = sauvegardeEnCours?.fiche.id;
+    fiches = fiches.filter(f => f.id !== actif && f.id !== idSauvegardeEnvoyee);
+    zone.replaceChildren();
+    zone.hidden = fiches.length === 0;
+    if (zone.hidden) return;
+
+    const entete = element('div', 'recuperation-entete');
+    const pictogramme = element('span', 'recuperation-icone');
+    pictogramme.appendChild(icone(['M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z', 'M19 11a7 7 0 0 1-14 0', 'M12 18v3'], 18));
+    const textes = element('div', 'recuperation-textes');
+    textes.append(
+        element('strong', '', fiches.length > 1 ? `${fiches.length} enregistrements non envoyés` : "Enregistrement non envoyé"),
+        element('span', '', "Il a été gardé sur cet appareil après une interruption. Envoyez-le pour l'analyser.")
+    );
+    entete.append(pictogramme, textes);
+    zone.appendChild(entete);
+
+    fiches.forEach(fiche => {
+        const ligne = element('div', 'recuperation-ligne');
+        const date = new Date(fiche.debut).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        const mo = fiche.taille / (1024 * 1024);
+        const infos = element('span', 'recuperation-infos');
+        infos.append(
+            element('span', 'recuperation-date', date),
+            element('span', 'recuperation-meta', `${formaterTemps(fiche.duree / 1000)} · ${mo < 0.1 ? '< 0,1' : mo.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo`)
+        );
+        const envoyer = element('button', 'btn btn-primaire btn-petit', 'Envoyer et analyser');
+        envoyer.type = 'button';
+        envoyer.disabled = Boolean(requeteEnCours) || mediaRecorder?.state === 'recording';
+        envoyer.addEventListener('click', () => envoyerEnregistrementRecupere(fiche, envoyer));
+        const telecharger = element('button', 'btn-icone recuperation-action');
+        telecharger.type = 'button';
+        telecharger.title = "Télécharger sur l'appareil";
+        telecharger.setAttribute('aria-label', `Télécharger l'enregistrement du ${date}`);
+        telecharger.appendChild(icone(['M12 4v12M7 11l5 5 5-5M4 20h16']));
+        telecharger.addEventListener('click', () => telechargerEnregistrementRecupere(fiche));
+        const supprimer = element('button', 'btn-icone recuperation-action recuperation-supprimer');
+        supprimer.type = 'button';
+        supprimer.title = 'Supprimer';
+        supprimer.setAttribute('aria-label', `Supprimer l'enregistrement du ${date}`);
+        supprimer.appendChild(iconeCorbeille());
+        supprimer.addEventListener('click', async () => {
+            if (!confirm("Supprimer définitivement cet enregistrement de l'appareil ? Il n'a jamais été envoyé.")) return;
+            await oublierSauvegardeLocale(fiche.id);
+            afficherEnregistrementsRecuperables();
+        });
+        const actions = element('span', 'recuperation-actions');
+        actions.append(envoyer, telecharger, supprimer);
+        ligne.append(infos, actions);
+        zone.appendChild(ligne);
+    });
+}
+
+async function envoyerEnregistrementRecupere(fiche, bouton) {
+    if (requeteEnCours || mediaRecorder?.state === 'recording') return;
+    bouton.disabled = true;
+    try {
+        const blob = await BaseLocale.lireAudio(fiche);
+        if (!blob.size) throw new Error("vide");
+        const date = new Date(fiche.debut).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        envoyerAuServeur(blob, `enregistrement.${extensionPour(fiche.mime)}`, `Enregistrement du ${date}`, { idSauvegarde: fiche.id });
+    } catch {
+        bouton.disabled = false;
+        definirStatut(statut, "Impossible de relire cet enregistrement sur l'appareil.", 'erreur');
+    }
+}
+
+async function telechargerEnregistrementRecupere(fiche) {
+    try {
+        const blob = await BaseLocale.lireAudio(fiche);
+        const url = URL.createObjectURL(blob);
+        const lien = element('a');
+        lien.href = url;
+        lien.download = nomFichierAudio(`Enregistrement ${new Date(fiche.debut).toLocaleString('fr-FR').replace(/[/:]/g, '-')}`, fiche.mime);
+        document.body.appendChild(lien);
+        lien.click();
+        lien.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch {
+        definirStatut(statut, "Impossible de relire cet enregistrement sur l'appareil.", 'erreur');
+    }
+}
+
+// Écran allumé pendant l'enregistrement : sur mobile, la mise en veille peut couper le micro.
+let verrouEcran = null;
+async function garderEcranAllume() {
+    if (!navigator.wakeLock || verrouEcran) return;
+    try {
+        verrouEcran = await navigator.wakeLock.request('screen');
+        verrouEcran.addEventListener('release', () => { verrouEcran = null; });
+    } catch { /* refusé (batterie faible…) : sans conséquence */ }
+}
+function libererEcran() {
+    verrouEcran?.release().catch(() => {});
+    verrouEcran = null;
+}
+
+// =========================================================
 // ENREGISTREMENT MICRO
 // =========================================================
 function choisirFormatEnregistrement() {
@@ -1113,21 +1335,41 @@ async function demarrerEnregistrement() {
         mediaRecorder = format ? new MediaRecorder(fluxMicro, { mimeType: format }) : new MediaRecorder(fluxMicro);
         audioChunks = [];
 
-        mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) audioChunks.push(e.data); };
+        const sauvegarde = commencerSauvegardeLocale((mediaRecorder.mimeType || format || 'audio/webm').split(';')[0]);
+        mediaRecorder.ondataavailable = e => {
+            if (!e.data || e.data.size === 0) return;
+            audioChunks.push(e.data);
+            sauvegarderMorceau(sauvegarde, e.data);
+        };
         mediaRecorder.onstop = () => {
             arreterMicro();   // éteint le micro (et le voyant du navigateur)
+            libererEcran();
+            if (sauvegardeEnCours === sauvegarde) sauvegardeEnCours = null;
             // Type réel produit par le navigateur (audio/mp4 sur Safari/iOS, audio/webm ailleurs)
             const mime = (mediaRecorder.mimeType || audioChunks[0]?.type || 'audio/webm').split(';')[0];
             const blob = new Blob(audioChunks, { type: mime });
             if (blob.size === 0) {
                 definirStatut(statut, "Aucun son n'a été enregistré.", 'erreur');
+                oublierSauvegardeLocale(sauvegarde.fiche.id, sauvegarde.chaine);
                 return;
             }
+            sauvegarde.fiche.mime = mime;
+            sauvegarde.chaine = sauvegarde.chaine.then(() => sauvegarde.ok && BaseLocale.majFiche(sauvegarde.fiche)).catch(() => {});
             const date = new Date().toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-            envoyerAuServeur(blob, `enregistrement.${extensionPour(mime)}`, `Enregistrement du ${date}`);
+            envoyerAuServeur(blob, `enregistrement.${extensionPour(mime)}`, `Enregistrement du ${date}`,
+                { idSauvegarde: sauvegarde.ok ? sauvegarde.fiche.id : null, chaineSauvegarde: sauvegarde.chaine });
         };
+        // Micro débranché ou pris par une autre application : on arrête proprement et on garde ce qui a été enregistré.
+        fluxMicro.getAudioTracks()[0]?.addEventListener('ended', () => {
+            if (mediaRecorder?.state !== 'recording') return;
+            micCoupe = true;
+            arreterEnregistrement();
+        });
+        mediaRecorder.onerror = () => { if (mediaRecorder?.state !== 'inactive') arreterEnregistrement(); };
 
         mediaRecorder.start(1000);
+        garderEcranAllume();
+        afficherEnregistrementsRecuperables();   // désactive « Envoyer » le temps de l'enregistrement
         window.Orbe?.ecouter(fluxMicro);   // l'orbe réagit au volume de la voix
         debutEnregistrement = Date.now();
         const btn = $('btnEnregistrer');
@@ -1247,9 +1489,12 @@ async function televerserParMorceaux(blob, nomFichier, { signal, surProgression,
     }
 }
 
-async function envoyerAuServeur(audioBlob, nomFichier, titre) {
+async function envoyerAuServeur(audioBlob, nomFichier, titre, { idSauvegarde = null, chaineSauvegarde } = {}) {
     if (requeteEnCours) return;   // une analyse à la fois
-    definirStatut(statut, "Envoi de l'audio…");
+    idSauvegardeEnvoyee = idSauvegarde;
+    afficherEnregistrementsRecuperables();
+    definirStatut(statut, micCoupe ? "Le micro a été coupé : l'enregistrement a été arrêté. Envoi de l'audio…" : "Envoi de l'audio…", micCoupe ? 'alerte' : '');
+    micCoupe = false;
     messageDocument(titre, "Analyse en cours… le résultat s'affichera ici.");
     chargerAudioDansLecteur(audioBlob, titre);
     verrouillerEnvoi(true);
@@ -1283,6 +1528,10 @@ async function envoyerAuServeur(audioBlob, nomFichier, titre) {
         });
         terminer();
         if (!data.success) throw new Error(data.error || "L'analyse n'a pas pu être lancée.");
+        // Le serveur a l'audio : la copie gardée sur l'appareil n'est plus utile.
+        idSauvegardeEnvoyee = null;
+        if (idSauvegarde) oublierSauvegardeLocale(idSauvegarde, chaineSauvegarde).then(afficherEnregistrementsRecuperables);
+        else afficherEnregistrementsRecuperables();
 
         // Audio reçu et sauvegardé : l'analyse continue sur le serveur, on suit la tâche.
         const nouvelItem = versItemHistorique(data);
@@ -1292,13 +1541,18 @@ async function envoyerAuServeur(audioBlob, nomFichier, titre) {
         suivreAnalyse(nouvelItem, data.avertissement);
     } catch (erreur) {
         terminer();
+        if (idSauvegarde) {
+            // Pas reçu par le serveur : l'enregistrement reste sur l'appareil, prêt à être renvoyé.
+            idSauvegardeEnvoyee = null;
+            Promise.resolve(chaineSauvegarde).finally(afficherEnregistrementsRecuperables);
+        }
         if (controleur.signal.aborted || !token()) return;   // annulation : annulerAnalyse() a déjà tout affiché
         erreurPipeline();
         const message = erreur?.message && !/fetch|network/i.test(erreur.message)
             ? erreur.message
             : "Erreur réseau : impossible de joindre le serveur.";
         definirStatut(statut, message, 'erreur');
-        messageDocument("L'envoi a échoué", message);
+        messageDocument("L'envoi a échoué", idSauvegarde ? `${message} L'enregistrement est gardé sur cet appareil : vous pouvez le renvoyer.` : message);
         viderLecteurAudio();
         if (televersementTermine) setTimeout(() => { if (token()) chargerHistoriqueDepuisBDD(); }, 1500);
     }
@@ -2134,6 +2388,7 @@ function brancherEvenements() {
     window.addEventListener('pagehide', () => sauvegarderMaintenant({ fermeture: true }));
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') sauvegarderMaintenant({ fermeture: true });
+        else if (mediaRecorder?.state === 'recording') garderEcranAllume();   // le verrou saute quand l'onglet est masqué
     });
     construireChoixLangues();
     $('btnOuvrirTraduction').addEventListener('click', basculerPanneauTraduction);
