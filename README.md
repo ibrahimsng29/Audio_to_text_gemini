@@ -169,7 +169,7 @@ npm test
 | POST | `/historique/:id/analyser` | Lance l'analyse d'un audio déjà sauvegardé (réponse 202 avec `jobId`). JSON : `{ mode, hautePrecision }`. |
 | GET | `/historique/:id` | État d'un enregistrement : `statut` (`en_cours`, `erreur` ou `null`), `erreur`, texte. |
 | POST | `/historique/:id/annuler` | Annule l'analyse en cours. |
-| PATCH | `/historique/:id` | Enregistre le texte modifié (appelé automatiquement par l'interface). |
+| PATCH | `/historique/:id` | Enregistre le texte modifié (appelé automatiquement par l'interface) et/ou le titre. Un audio pas encore analysé peut être renommé, mais pas recevoir de texte. |
 | DELETE | `/historique/:id` | Supprime la transcription et son audio. |
 | GET | `/audio/:id` | Fichier audio d'une transcription. |
 | POST | `/traduire` | `texteOriginal`, `langueCible` (anglais, espagnol, allemand, italien, portugais, néerlandais, russe, turc, arabe, français). |

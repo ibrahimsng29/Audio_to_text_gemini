@@ -409,6 +409,7 @@ const estMobile = () => !window.matchMedia('(min-width: 768px)').matches;
 function definirSidebar(ouverte) {
     const sidebar = $('sidebar');
     const etaitOuverte = sidebar.classList.contains('ouverte');
+    if (!ouverte) fermerMenuHistorique();
     sidebar.classList.toggle('ouverte', ouverte);
     sidebar.inert = !ouverte;   // fermé : ni focus clavier ni lecteur d'écran dans le tiroir
     $('voile').hidden = !ouverte;
@@ -2143,10 +2144,6 @@ async function envoyerPdf() {
 // =========================================================
 // HISTORIQUE
 // =========================================================
-function termeRecherche() {
-    return $('inputRechercheMobile').value.toLowerCase().trim();
-}
-
 async function chargerHistoriqueDepuisBDD(suite = false) {
     try {
         let url = '/historique';
@@ -2252,20 +2249,240 @@ function ouvrirDepuisHistorique(item) {
     $('document').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+// ---------- Recherche : sans tenir compte des accents ni des majuscules ----------
+/** Forme « plate » d'un texte et, pour chaque caractère plat, sa position dans le texte d'origine. */
+function aplatir(texte) {
+    let plat = '';
+    const positions = [];
+    for (let i = 0; i < texte.length; i++) {
+        const c = texte[i].normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+        for (const x of c) { plat += x; positions.push(i); }
+    }
+    positions.push(texte.length);
+    return { plat, positions };
+}
+
+const normaliserRecherche = (texte) => aplatir(texte).plat;
+
+/** Plages [début, fin[ du texte d'origine où apparaît le terme (déjà normalisé). */
+function plagesTrouvees(texte, terme) {
+    if (!terme) return [];
+    const { plat, positions } = aplatir(texte);
+    const plages = [];
+    let i = plat.indexOf(terme);
+    while (i !== -1 && plages.length < 20) {
+        plages.push([positions[i], positions[i + terme.length - 1] + 1]);
+        i = plat.indexOf(terme, i + terme.length);
+    }
+    return plages;
+}
+
+/** Remplit `el` avec le texte, les passages trouvés étant entourés de <mark> (aucun HTML interprété). */
+function remplirSurligne(el, texte, plages) {
+    let pos = 0;
+    for (const [debut, fin] of plages) {
+        if (debut > pos) el.appendChild(document.createTextNode(texte.slice(pos, debut)));
+        el.appendChild(element('mark', null, texte.slice(debut, fin)));
+        pos = fin;
+    }
+    if (pos < texte.length) el.appendChild(document.createTextNode(texte.slice(pos)));
+    return el;
+}
+
+/** Texte lisible d'un document : sans les marques Markdown, sur une seule ligne. */
+function texteSansMarques(texte) {
+    return texte.split('\n')
+        .map(ligne => ligne.replace(/^\s*(#{1,6}|[-*+]|\d+[.)])\s+/, '').replace(/\[[ xX]\]\s*/g, '').replace(/[*_`>]+/g, '').replace(/\s+/g, ' ').trim())
+        .filter(Boolean).join(' · ');
+}
+
+/** Extrait de ~120 caractères autour du premier passage trouvé dans le texte du document. */
+function extraitRecherche(item, terme) {
+    const texte = texteSansMarques(item.texte);
+    const plages = plagesTrouvees(texte, terme);
+    if (plages.length === 0) return null;
+    const AVANT = 36, LONGUEUR = 120;
+    let debut = Math.max(0, plages[0][0] - AVANT);
+    if (debut > 0) { const espace = texte.indexOf(' ', debut); if (espace !== -1 && espace < plages[0][0]) debut = espace + 1; }
+    const fin = Math.min(texte.length, debut + LONGUEUR);
+    const morceau = texte.slice(debut, fin);
+    const dedans = plages.filter(([d, f]) => d >= debut && f <= fin).map(([d, f]) => [d - debut, f - debut]);
+    const el = element('span', 'historique-extrait');
+    if (debut > 0) el.appendChild(document.createTextNode('…'));
+    remplirSurligne(el, morceau, dedans);
+    if (fin < texte.length) el.appendChild(document.createTextNode('…'));
+    return el;
+}
+
+/** Charge les pages plus anciennes pour que la recherche porte sur toute la bibliothèque. */
+let recherchePlusLoinEnCours = false;
+async function chercherPlusLoin() {
+    if (recherchePlusLoinEnCours) return;
+    recherchePlusLoinEnCours = true;
+    const bouton = $('btnChercherPlusLoin');
+    bouton.disabled = true;
+    bouton.textContent = 'Recherche…';
+    try {
+        for (let page = 0; page < 20 && historiqueEncorePlus; page++) {
+            const avant = historiqueTranscriptions.length;
+            await chargerHistoriqueDepuisBDD(true);
+            if (historiqueTranscriptions.length === avant) break;   // erreur réseau : on s'arrête
+        }
+    } finally {
+        recherchePlusLoinEnCours = false;
+        bouton.disabled = false;
+        bouton.textContent = 'Chercher aussi dans les plus anciens';
+        mettreAJourAffichageHistorique();
+    }
+}
+
+// ---------- Menu « ⋯ » d'un élément : renommer, télécharger l'audio, supprimer ----------
+let menuHistorique = null;      // { id, menu, bouton } du menu ouvert
+let renommageEnCours = null;    // id de l'élément en cours de renommage
+let listeEnRetard = false;      // un rafraîchissement a attendu la fin du menu ou du renommage
+
+function fermerMenuHistorique({ rendreFocus = false } = {}) {
+    if (!menuHistorique) return;
+    const { menu, bouton } = menuHistorique;
+    menuHistorique = null;
+    menu.remove();
+    bouton.setAttribute('aria-expanded', 'false');
+    bouton.closest('.historique-element')?.classList.remove('menu-ouvert');
+    if (rendreFocus) bouton.focus();
+    if (listeEnRetard && !renommageEnCours) mettreAJourAffichageHistorique();
+}
+
+function ouvrirMenuHistorique(item, bouton, ligne) {
+    const dejaOuvert = menuHistorique?.id === item.id;
+    fermerMenuHistorique();
+    if (dejaOuvert) return;
+
+    const menu = element('div', 'historique-menu');
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', `Actions pour « ${item.titre} »`);
+    const action = (libelle, traces, faire, classe = '') => {
+        const b = element('button', 'historique-menu-item' + classe);
+        b.type = 'button';
+        b.setAttribute('role', 'menuitem');
+        b.append(icone(traces, 16), document.createTextNode(libelle));
+        b.addEventListener('click', (e) => { e.stopPropagation(); fermerMenuHistorique(); faire(); });
+        menu.appendChild(b);
+    };
+    action('Renommer', ['M12 20h9', 'M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z'], () => commencerRenommage(item));
+    if (item.aAudio) action("Télécharger l'audio", ['M12 4v12', 'm7 11 5 5 5-5', 'M4 20h16'], () => telechargerAudioHistorique(item));
+    action('Supprimer', ['M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3'], () => supprimerTranscription(item), ' danger');
+
+    menu.addEventListener('keydown', (e) => {
+        const items = [...menu.querySelectorAll('[role="menuitem"]')];
+        const i = items.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+        else if (e.key === 'Home') { e.preventDefault(); items[0].focus(); }
+        else if (e.key === 'End') { e.preventDefault(); items[items.length - 1].focus(); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fermerMenuHistorique({ rendreFocus: true }); }
+        else if (e.key === 'Tab') fermerMenuHistorique();
+    });
+
+    ligne.appendChild(menu);
+    ligne.classList.add('menu-ouvert');
+    // Près du bas de la liste, le menu s'ouvre vers le haut pour rester visible.
+    const cadre = $('sidebar').getBoundingClientRect();
+    if (ligne.getBoundingClientRect().bottom + menu.offsetHeight + 8 > Math.min(cadre.bottom, window.innerHeight)) menu.classList.add('vers-haut');
+    bouton.setAttribute('aria-expanded', 'true');
+    menuHistorique = { id: item.id, menu, bouton };
+    menu.querySelector('[role="menuitem"]').focus();
+}
+
+function commencerRenommage(item) {
+    const ligne = document.querySelector(`.historique-element[data-id="${CSS.escape(item.id)}"]`);
+    const ouvrir = ligne?.querySelector('.historique-ouvrir');
+    if (!ouvrir) return;
+    renommageEnCours = item.id;
+
+    const zone = element('div', 'historique-renommer');
+    zone.appendChild(ouvrir.querySelector('.historique-icone').cloneNode(true));
+    const champ = element('input', 'historique-champ');
+    champ.type = 'text';
+    champ.value = item.titre;
+    champ.maxLength = 120;
+    champ.setAttribute('aria-label', 'Nouveau titre');
+    zone.appendChild(champ);
+    ouvrir.replaceWith(zone);
+    ligne.classList.add('renommage');
+    champ.focus();
+    champ.select();
+
+    let fini = false;
+    const terminer = async (garder) => {
+        if (fini) return;
+        fini = true;
+        const titre = champ.value.replace(/\s+/g, ' ').trim();
+        renommageEnCours = null;
+        if (garder && titre && titre !== item.titre) await renommerTranscription(item, titre);
+        mettreAJourAffichageHistorique();
+        document.querySelector(`.historique-element[data-id="${CSS.escape(item.id)}"] .historique-plus`)?.focus({ preventScroll: true });
+    };
+    champ.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); terminer(true); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); terminer(false); }
+    });
+    champ.addEventListener('blur', () => terminer(true));
+}
+
+async function renommerTranscription(item, titre) {
+    const ancien = item.titre;
+    item.titre = titre;   // affiché tout de suite ; rétabli si le serveur refuse
+    try {
+        const data = await appelApi(`/historique/${encodeURIComponent(item.id)}`, { method: 'PATCH', body: JSON.stringify({ titre }) });
+        if (!data.success) throw new Error(data.error || 'Renommage impossible.');
+        item.titre = data.transcription?.titre || titre;
+        if (idActuel === item.id) {
+            titreActuel = item.titre;
+            $('docTitre').textContent = item.titre;
+        }
+    } catch (err) {
+        item.titre = ancien;
+        alert(err.message || 'Renommage impossible.');
+    }
+}
+
+async function telechargerAudioHistorique(item) {
+    try {
+        const response = await fetch(`/audio/${encodeURIComponent(item.id)}`, { headers: { 'Authorization': `Bearer ${token()}` } });
+        if (response.status === 401) return gererExpirationSession();
+        if (!response.ok) throw new Error();
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const lien = element('a');
+        lien.href = url;
+        lien.download = nomFichierAudio(item.titre, blob.type);
+        document.body.appendChild(lien);
+        lien.click();
+        lien.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch {
+        alert("Impossible de télécharger l'audio. Vérifiez votre connexion et réessayez.");
+    }
+}
+
 function mettreAJourAffichageHistorique() {
-    const terme = termeRecherche();
+    const brut = $('inputRechercheMobile').value.trim();
+    const terme = normaliserRecherche(brut);
     const liste = $('listeHistorique');
     const vide = aucunHistorique;
     const voirAudios = filtreBibliotheque === 'audios';
-    const correspond = (item) => item.titre.toLowerCase().includes(terme) || item.texte.toLowerCase().includes(terme);
+    const correspond = (item) => !terme || normaliserRecherche(item.titre).includes(terme) || normaliserRecherche(item.texte).includes(terme);
     // Documents : tout ce qui a un texte. Audios : tous les audios sauvegardés, analysés ou non.
     const estDocument = (item) => !estAudioSeul(item);
     const garder = voirAudios ? (item) => item.aAudio : estDocument;
     const filtres = historiqueTranscriptions.filter(item => garder(item) && correspond(item));
 
-    const compte = (n) => (n > 0 ? String(n) + (historiqueEncorePlus ? '+' : '') : '');
-    document.querySelector('.onglet[data-filtre="documents"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(estDocument).length);
-    document.querySelector('.onglet[data-filtre="audios"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(i => i.aAudio).length);
+    const compte = (liste) => {
+        const n = terme ? liste.filter(correspond).length : liste.length;
+        return n > 0 ? String(n) + (historiqueEncorePlus ? '+' : '') : '';
+    };
+    document.querySelector('.onglet[data-filtre="documents"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(estDocument));
+    document.querySelector('.onglet[data-filtre="audios"] .onglet-compte').textContent = compte(historiqueTranscriptions.filter(i => i.aAudio));
 
     const total = historiqueTranscriptions.length;
     const totalTexte = total > 0 ? `${total}${historiqueEncorePlus ? '+' : ''}` : '';
@@ -2274,17 +2491,28 @@ function mettreAJourAffichageHistorique() {
     $('sidebarSousTitre').textContent = total === 0 ? "Vos enregistrements apparaîtront ici"
         : `${total}${historiqueEncorePlus ? '+' : ''} enregistrement${total > 1 ? 's' : ''}`;
 
+    // Résultats de la recherche, et proposition de chercher dans ce qui n'est pas encore chargé
+    $('resultatsRecherche').hidden = !terme;
+    $('resultatsRechercheTexte').textContent = !terme ? ''
+        : filtres.length === 0 ? 'Aucun résultat'
+        : `${filtres.length}${historiqueEncorePlus ? '+' : ''} résultat${filtres.length > 1 ? 's' : ''}`;
+    $('btnChercherPlusLoin').hidden = !(terme && historiqueEncorePlus);
+
     afficherRecents();
-    liste.replaceChildren();
     $('btnChargerPlus').hidden = !(historiqueEncorePlus && !terme);
+    // Pendant un renommage ou avec un menu ouvert, la liste attend pour ne pas les faire disparaître.
+    if (renommageEnCours || menuHistorique) { listeEnRetard = true; return; }
+    listeEnRetard = false;
+    liste.replaceChildren();
 
     if (filtres.length === 0) {
         vide.replaceChildren(
             element('span', 'historique-vide-icone'),
-            element('span', 'historique-vide-texte', terme ? `Aucun résultat pour « ${terme} »`
+            element('span', 'historique-vide-texte', terme ? `Aucun résultat pour « ${brut} »`
                 : voirAudios ? "Aucun audio pour l'instant. Chaque enregistrement est sauvegardé ici automatiquement."
                 : "Aucun document pour l'instant. Enregistrez ou importez un audio pour commencer.")
         );
+        if (terme && historiqueEncorePlus) vide.appendChild(element('span', 'historique-vide-astuce', 'Les enregistrements plus anciens ne sont pas encore chargés : utilisez « Chercher aussi dans les plus anciens ».'));
         vide.firstChild.appendChild(icone(terme ? ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'M20 20l-3.5-3.5'] : ICONES_MODES[voirAudios ? MODE_AUDIO_SEUL : 'resume'], 22));
         liste.appendChild(vide);
         return;
@@ -2293,17 +2521,18 @@ function mettreAJourAffichageHistorique() {
     let groupeCourant = null;
     filtres.forEach((item, rang) => {
         const groupe = groupeDate(item.date);
-        if (groupe !== groupeCourant) {
+        if (groupe !== groupeCourant && !terme) {   // pendant une recherche : résultats sans intercalaires
             groupeCourant = groupe;
             liste.appendChild(element('div', 'historique-groupe', groupe));
         }
         const ligne = element('div', 'historique-element' + (item.id === idActuel ? ' actif' : ''));
+        ligne.dataset.id = item.id;
         ligne.style.setProperty('--rang', String(Math.min(rang, 12)));   // apparition en cascade
         const ouvrir = element('button', 'historique-ouvrir');
         ouvrir.type = 'button';
         if (item.id === idActuel) ouvrir.setAttribute('aria-current', 'true');
 
-        const mode = estAudioSeul(item) ? MODE_AUDIO_SEUL : (item.statut === STATUT_EN_COURS && item.modeDemande) || item.mode;
+        const mode = modeAffiche(item);
         const pastille = element('span', `historique-icone mode-${ICONES_MODES[mode] ? mode : 'resume'}`);
         pastille.appendChild(icone(ICONES_MODES[mode] || ICONES_MODES.resume, 18));
 
@@ -2320,17 +2549,25 @@ function mettreAJourAffichageHistorique() {
         }
 
         const corps = element('span', 'historique-corps');
-        corps.append(element('span', 'historique-titre', item.titre), meta);
+        const titre = remplirSurligne(element('span', 'historique-titre'), item.titre, plagesTrouvees(item.titre, terme));
+        corps.append(titre, meta);
+        // Le terme n'est que dans le texte : on montre le passage qui correspond.
+        if (terme && !normaliserRecherche(item.titre).includes(terme)) {
+            const extrait = extraitRecherche(item, terme);
+            if (extrait) corps.insertBefore(extrait, meta);
+        }
         ouvrir.append(pastille, corps);
         ouvrir.addEventListener('click', () => ouvrirDepuisHistorique(item));
 
-        const suppr = element('button', 'historique-suppr');
-        suppr.type = 'button';
-        suppr.setAttribute('aria-label', `Supprimer « ${item.titre} »`);
-        suppr.appendChild(iconeCorbeille());
-        suppr.addEventListener('click', () => supprimerTranscription(item));
+        const plus = element('button', 'historique-plus');
+        plus.type = 'button';
+        plus.setAttribute('aria-label', `Actions pour « ${item.titre} »`);
+        plus.setAttribute('aria-haspopup', 'menu');
+        plus.setAttribute('aria-expanded', 'false');
+        plus.appendChild(icone(['M5 12h.01M12 12h.01M19 12h.01'], 18));
+        plus.addEventListener('click', (e) => { e.stopPropagation(); ouvrirMenuHistorique(item, plus, ligne); });
 
-        ligne.append(ouvrir, suppr);
+        ligne.append(ouvrir, plus);
         liste.appendChild(ligne);
     });
 }
@@ -2434,9 +2671,21 @@ function brancherEvenements() {
     window.addEventListener('beforeunload', avertirAvantFermeture);
     document.addEventListener('click', (e) => {
         if (!$('menuCompte').hidden && !$('menuCompte').contains(e.target)) fermerMenuCompte();
+        if (menuHistorique && !menuHistorique.menu.contains(e.target)) fermerMenuHistorique();
     });
     document.addEventListener('keydown', (e) => {
+        // « / » ouvre la bibliothèque et place le curseur dans la recherche (sauf pendant une saisie).
+        const cible = e.target;
+        const saisie = cible.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(cible.tagName);
+        if (e.key === '/' && !saisie && !e.ctrlKey && !e.metaKey && !e.altKey && token()) {
+            e.preventDefault();
+            definirSidebar(true);
+            $('inputRechercheMobile').focus({ preventScroll: true });
+            $('inputRechercheMobile').select();
+            return;
+        }
         if (e.key !== 'Escape') return;
+        if (menuHistorique) return fermerMenuHistorique({ rendreFocus: true });
         fermerMenuCompte();
         if ($('sidebar').classList.contains('ouverte')) definirSidebar(false);
     });
@@ -2542,6 +2791,7 @@ function brancherEvenements() {
     // Historique
     $('inputRechercheMobile').addEventListener('input', mettreAJourAffichageHistorique);
     $('btnChargerPlus').addEventListener('click', () => chargerHistoriqueDepuisBDD(true));
+    $('btnChercherPlusLoin').addEventListener('click', chercherPlusLoin);
     document.querySelectorAll('#filtresBibliotheque .onglet').forEach(o => {
         o.addEventListener('click', () => choisirFiltreBibliotheque(o.dataset.filtre));
     });
