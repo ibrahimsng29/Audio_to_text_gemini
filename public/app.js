@@ -452,6 +452,9 @@ function viderLecteurAudio() {
     lecteurAudio.load();
     $('lienTelechargerAudio').removeAttribute('href');
     $('lecteurContainer').hidden = true;
+    jetonOnde++;
+    pics = null;
+    majLecteur();
 }
 
 function chargerAudioDansLecteur(blob, nomFichier = 'enregistrement') {
@@ -461,7 +464,11 @@ function chargerAudioDansLecteur(blob, nomFichier = 'enregistrement') {
     const lien = $('lienTelechargerAudio');
     lien.href = urlAudioActuelle;
     lien.download = nomFichierAudio(nomFichier, blob.type);
+    lecteurAudio.playbackRate = vitesseLecture;
     $('lecteurContainer').hidden = false;
+    calculerOnde(blob);
+    majSessionMedia(nomFichier);
+    requestAnimationFrame(dessinerOnde);
 }
 
 /**
@@ -487,6 +494,226 @@ function corrigerDureeAudio() {
     lecteurAudio.addEventListener('durationchange', verifier);
     lecteurAudio.addEventListener('timeupdate', verifier);
     lecteurAudio.currentTime = Number.MAX_SAFE_INTEGER;
+}
+
+// ---------- Lecteur sur mesure : onde, avance rapide, vitesse ----------
+const VITESSES = [0.75, 1, 1.25, 1.5, 2];
+const TAILLE_MAX_ONDE = 60 * 1024 * 1024;   // au-delà, pas de décodage (mémoire) : simple piste
+const NB_PICS = 600;
+let vitesseLecture = VITESSES.includes(Number(lireStockageLocal('gemini_vitesse'))) ? Number(lireStockageLocal('gemini_vitesse')) : 1;
+let pics = null;          // amplitudes normalisées (0..1) de l'audio chargé
+let jetonOnde = 0;        // invalide un décodage en cours quand un autre audio est chargé
+let positionSurvol = null; // fraction survolée par la souris, pour l'aperçu
+
+/** « 1:05 » ou « 1:02:05 ». */
+function formaterTemps(secondes) {
+    if (!Number.isFinite(secondes) || secondes < 0) return '0:00';
+    const s = Math.floor(secondes);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, '0');
+    return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+}
+
+const dureeConnue = () => Number.isFinite(lecteurAudio.duration) && !lecteurAudio.classList.contains('calcul-duree') ? lecteurAudio.duration : 0;
+
+/** Décode l'audio pour dessiner sa forme d'onde (sans bloquer la lecture). */
+async function calculerOnde(blob) {
+    const jeton = ++jetonOnde;
+    pics = null;
+    const Contexte = window.AudioContext || window.webkitAudioContext;
+    if (!Contexte || blob.size > TAILLE_MAX_ONDE) return;
+    let contexte;
+    try {
+        contexte = new Contexte();
+        const tampon = await contexte.decodeAudioData(await blob.arrayBuffer());
+        if (jeton !== jetonOnde) return;
+        const donnees = tampon.getChannelData(0);
+        const taille = Math.max(1, Math.floor(donnees.length / NB_PICS));
+        const pas = Math.max(1, Math.floor(taille / 200));   // échantillonnage : rapide même pour une heure d'audio
+        const resultat = new Float32Array(NB_PICS);
+        let max = 0;
+        for (let i = 0; i < NB_PICS; i++) {
+            let pic = 0;
+            const debut = i * taille, fin = Math.min(donnees.length, debut + taille);
+            for (let j = debut; j < fin; j += pas) { const v = Math.abs(donnees[j]); if (v > pic) pic = v; }
+            resultat[i] = pic;
+            if (pic > max) max = pic;
+        }
+        if (max > 0) for (let i = 0; i < NB_PICS; i++) resultat[i] = Math.pow(resultat[i] / max, 0.7);
+        pics = resultat;
+        $('ondeAudio').classList.add('avec-onde');
+        dessinerOnde();
+    } catch {
+        // Format non décodable par le navigateur : on garde la piste simple.
+    } finally {
+        contexte?.close?.();
+    }
+}
+
+/** Dessine l'onde (ou une piste simple) avec la partie déjà écoutée en couleur. */
+function dessinerOnde() {
+    const canvas = $('ondeCanvas');
+    const largeur = canvas.clientWidth, hauteur = canvas.clientHeight;
+    if (!largeur || !hauteur) return;
+    const ratio = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(largeur * ratio) || canvas.height !== Math.round(hauteur * ratio)) {
+        canvas.width = Math.round(largeur * ratio);
+        canvas.height = Math.round(hauteur * ratio);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, largeur, hauteur);
+
+    const duree = dureeConnue();
+    const avancement = duree ? Math.min(1, lecteurAudio.currentTime / duree) : 0;
+    const xLecture = avancement * largeur;
+    const degrade = ctx.createLinearGradient(0, 0, largeur, 0);
+    degrade.addColorStop(0, '#FFC98A'); degrade.addColorStop(0.55, '#B69CFF'); degrade.addColorStop(1, '#FF7A8A');
+    const xSurvol = positionSurvol === null ? null : positionSurvol * largeur;
+
+    if (pics) {
+        const largeurBarre = 3, ecart = 2, nb = Math.max(1, Math.floor((largeur + ecart) / (largeurBarre + ecart)));
+        for (let i = 0; i < nb; i++) {
+            const debut = Math.floor(i * pics.length / nb), fin = Math.max(debut + 1, Math.floor((i + 1) * pics.length / nb));
+            let v = 0;
+            for (let j = debut; j < fin; j++) v = Math.max(v, pics[j]);
+            const h = Math.max(3, v * (hauteur - 4));
+            const x = i * (largeurBarre + ecart);
+            const centre = x + largeurBarre / 2;
+            ctx.fillStyle = centre <= xLecture ? degrade
+                : xSurvol !== null && centre <= xSurvol ? 'rgba(255, 255, 255, 0.55)' : 'rgba(255, 255, 255, 0.18)';
+            arrondi(ctx, x, (hauteur - h) / 2, largeurBarre, h, 1.5);
+        }
+    } else {
+        const y = hauteur / 2 - 2;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+        arrondi(ctx, 0, y, largeur, 4, 2);
+        if (xSurvol !== null) { ctx.fillStyle = 'rgba(255, 255, 255, 0.28)'; arrondi(ctx, 0, y, xSurvol, 4, 2); }
+        if (xLecture > 0) { ctx.fillStyle = degrade; arrondi(ctx, 0, y, xLecture, 4, 2); }
+    }
+    // Tête de lecture
+    if (duree) {
+        ctx.fillStyle = '#F4F0FF';
+        ctx.shadowColor = 'rgba(182, 156, 255, 0.9)'; ctx.shadowBlur = 8;
+        arrondi(ctx, Math.min(largeur - 2, Math.max(0, xLecture - 1)), 2, 2, hauteur - 4, 1);
+        ctx.shadowBlur = 0;
+    }
+}
+
+function arrondi(ctx, x, y, l, h, r) {
+    if (l <= 0 || h <= 0) return;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, l, h, Math.min(r, l / 2, h / 2));
+    else ctx.rect(x, y, l, h);
+    ctx.fill();
+}
+
+/** Temps, bouton lecture/pause et accessibilité du curseur. */
+function majLecteur() {
+    const duree = dureeConnue();
+    const enLecture = !lecteurAudio.paused && !lecteurAudio.ended;
+    $('lecteurContainer').classList.toggle('en-lecture', enLecture);
+    $('btnLecture').setAttribute('aria-label', enLecture ? "Mettre l'audio en pause" : "Lire l'audio");
+    $('lecteurTemps').textContent = formaterTemps(lecteurAudio.currentTime);
+    $('lecteurDuree').textContent = lecteurAudio.classList.contains('calcul-duree') ? '…' : formaterTemps(duree);
+    const onde = $('ondeAudio');
+    onde.setAttribute('aria-valuemax', String(Math.floor(duree)));
+    onde.setAttribute('aria-valuenow', String(Math.floor(lecteurAudio.currentTime)));
+    onde.setAttribute('aria-valuetext', `${formaterTemps(lecteurAudio.currentTime)} sur ${formaterTemps(duree)}`);
+    $('btnReculer').disabled = $('btnAvancer').disabled = !duree;
+    dessinerOnde();
+}
+
+/** Pendant la lecture : mise à jour fluide (60 images/s) plutôt qu'au rythme de « timeupdate ». */
+function boucleLecture() {
+    majLecteur();
+    if (!lecteurAudio.paused && !lecteurAudio.ended) requestAnimationFrame(boucleLecture);
+}
+
+function basculerLecture() {
+    if (!lecteurAudio.src) return;
+    if (lecteurAudio.paused || lecteurAudio.ended) lecteurAudio.play().catch(() => {});
+    else lecteurAudio.pause();
+}
+
+function deplacerLecture(secondes) {
+    const duree = dureeConnue();
+    if (!duree) return;
+    lecteurAudio.currentTime = Math.min(duree, Math.max(0, secondes));
+    majLecteur();
+}
+
+function changerVitesse() {
+    const i = VITESSES.indexOf(vitesseLecture);
+    vitesseLecture = VITESSES[(i + 1) % VITESSES.length];
+    lecteurAudio.playbackRate = vitesseLecture;
+    ecrireStockageLocal('gemini_vitesse', String(vitesseLecture));
+    afficherVitesse();
+}
+
+function afficherVitesse() {
+    const btn = $('btnVitesse');
+    const texte = `${String(vitesseLecture).replace('.', ',')}×`;
+    btn.textContent = texte;
+    btn.setAttribute('aria-label', `Vitesse de lecture : ${texte}`);
+    btn.classList.toggle('modifiee', vitesseLecture !== 1);
+}
+
+/** Commandes de l'écran verrouillé et du casque (mobile, Chrome, Safari). */
+function majSessionMedia(titre) {
+    if (!('mediaSession' in navigator)) return;
+    try {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: String(titre || 'Enregistrement'), artist: 'Gemini Audio' });
+        navigator.mediaSession.setActionHandler('play', () => lecteurAudio.play().catch(() => {}));
+        navigator.mediaSession.setActionHandler('pause', () => lecteurAudio.pause());
+        navigator.mediaSession.setActionHandler('seekbackward', () => deplacerLecture(lecteurAudio.currentTime - 10));
+        navigator.mediaSession.setActionHandler('seekforward', () => deplacerLecture(lecteurAudio.currentTime + 10));
+    } catch { /* actions non prises en charge */ }
+}
+
+/** Clic ou glissement sur l'onde, survol pour l'aperçu, flèches au clavier. */
+function brancherOnde() {
+    const onde = $('ondeAudio');
+    const fraction = (e) => {
+        const r = onde.getBoundingClientRect();
+        return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    };
+    const montrerSurvol = (f) => {
+        const duree = dureeConnue();
+        const bulle = $('lecteurSurvol');
+        positionSurvol = duree ? f : null;
+        bulle.hidden = !duree;
+        if (duree) { bulle.textContent = formaterTemps(f * duree); bulle.style.left = `${f * 100}%`; }
+        dessinerOnde();
+    };
+    let glisse = false;
+    onde.addEventListener('pointerdown', (e) => {
+        if (!dureeConnue()) return;
+        glisse = true;
+        onde.setPointerCapture(e.pointerId);
+        onde.classList.add('glisse');
+        deplacerLecture(fraction(e) * dureeConnue());
+    });
+    onde.addEventListener('pointermove', (e) => {
+        const f = fraction(e);
+        if (e.pointerType === 'mouse' || glisse) montrerSurvol(f);
+        if (glisse) deplacerLecture(f * dureeConnue());
+    });
+    const finGlisse = () => { glisse = false; onde.classList.remove('glisse'); };
+    onde.addEventListener('pointerup', finGlisse);
+    onde.addEventListener('pointercancel', finGlisse);
+    onde.addEventListener('pointerleave', () => { if (!glisse) { positionSurvol = null; $('lecteurSurvol').hidden = true; dessinerOnde(); } });
+    onde.addEventListener('keydown', (e) => {
+        const duree = dureeConnue();
+        if (!duree) return;
+        const pas = { ArrowLeft: -5, ArrowDown: -5, ArrowRight: 5, ArrowUp: 5, PageDown: -30, PageUp: 30 }[e.key];
+        if (pas !== undefined) deplacerLecture(lecteurAudio.currentTime + pas);
+        else if (e.key === 'Home') deplacerLecture(0);
+        else if (e.key === 'End') deplacerLecture(duree);
+        else if (e.key === ' ' || e.key === 'Enter') basculerLecture();
+        else return;
+        e.preventDefault();
+    });
+    if ('ResizeObserver' in window) new ResizeObserver(() => dessinerOnde()).observe(onde);
 }
 
 /** Nom de fichier propre pour le téléchargement : « Réunion du 12-03.webm ». */
@@ -1863,6 +2090,14 @@ function brancherEvenements() {
     resDiv.addEventListener('input', majStatistiques);
     resDiv.addEventListener('input', suivreEditionTraduction);
     lecteurAudio.addEventListener('loadedmetadata', corrigerDureeAudio);
+    ['loadedmetadata', 'durationchange', 'timeupdate', 'pause', 'ended', 'seeked'].forEach(ev => lecteurAudio.addEventListener(ev, majLecteur));
+    lecteurAudio.addEventListener('play', () => requestAnimationFrame(boucleLecture));
+    $('btnLecture').addEventListener('click', basculerLecture);
+    $('btnReculer').addEventListener('click', () => deplacerLecture(lecteurAudio.currentTime - 10));
+    $('btnAvancer').addEventListener('click', () => deplacerLecture(lecteurAudio.currentTime + 10));
+    $('btnVitesse').addEventListener('click', changerVitesse);
+    afficherVitesse();
+    brancherOnde();
     $('btnAnalyserAudio').addEventListener('click', analyserAudioSauvegarde);
     // Fusion haute précision : choix mémorisé
     const precision = lireStockageLocal('gemini_haute_precision') === '1';
