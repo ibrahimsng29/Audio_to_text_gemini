@@ -797,6 +797,7 @@ function viderDocument() {
     reinitialiserTraduction();
     $('statutEmail').textContent = '';
     $('panneauAnalyse').hidden = true;
+    $('document').classList.remove('document-sans-texte');
     definirEtatSauvegarde('');
     viderLecteurAudio();
     mettreAJourAffichageHistorique();
@@ -818,18 +819,17 @@ function afficherDocument(item) {
     resDiv.dataset.placeholder = enCours
         ? "Analyse en cours… Vous pouvez quitter la page : le résultat sera enregistré et s'affichera ici."
         : audioSeul ? "Pas encore de texte : lancez l'analyse ci-dessus." : "Le texte structuré apparaîtra ici.";
-    $('panneauAnalyseTexte').textContent = item.statut === STATUT_ERREUR
-        ? `L'analyse a échoué : ${item.erreur || "erreur inconnue."} L'audio est sauvegardé : vous pouvez la relancer.`
-        : "Cet audio est sauvegardé mais n'a pas encore été analysé. Choisissez un format pour le transformer en document.";
     if (audioSeul) resDiv.removeAttribute('contenteditable');
     else resDiv.setAttribute('contenteditable', 'true');
     $('actionsContainer').hidden = audioSeul;
     $('panneauPdf').hidden = true;
     $('btnOuvrirPdf').setAttribute('aria-expanded', 'false');
     fermerPanneauTraduction();
-    $('panneauAnalyse').hidden = !audioSeul || !item.aAudio || enCours;
-    if (audioSeul) $('selectModeAnalyse').value = item.modeDemande || modeChoisi;
-    $('btnAnalyserAudio').disabled = Boolean(requeteEnCours);
+    const panneauVisible = audioSeul && item.aAudio && !enCours;
+    $('panneauAnalyse').hidden = !panneauVisible;
+    // Rien à lire ni à corriger tant que l'audio n'est pas analysé : le panneau suffit.
+    $('document').classList.toggle('document-sans-texte', panneauVisible);
+    if (panneauVisible) preparerPanneauAnalyse(item);
     $('modeEditionBadge').hidden = audioSeul;
     reinitialiserTraduction();
     $('statutEmail').textContent = '';
@@ -907,6 +907,7 @@ function messageDocument(titre, meta) {
     $('modeEditionBadge').hidden = true;
     reinitialiserTraduction();
     $('panneauAnalyse').hidden = true;
+    $('document').classList.remove('document-sans-texte');
     definirEtatSauvegarde('');
 }
 
@@ -1568,29 +1569,97 @@ function libelleEtat(item) {
     return LIBELLES_MODES[item.mode] || "Résumé";
 }
 
+// Formats proposés dans le panneau d'analyse : libellé et ce que contient le document.
+const FORMATS_ANALYSE = [
+    { mode: 'resume', nom: 'Résumé', desc: "L'essentiel en quelques paragraphes" },
+    { mode: 'cours', nom: 'Cours + quiz', desc: 'Notes de cours et questions de révision' },
+    { mode: 'reunion', nom: 'Réunion', desc: 'Décisions, actions et responsables' },
+    { mode: 'bullet', nom: 'Puces', desc: 'Les points clés en liste' },
+    { mode: 'todo', nom: 'Tâches', desc: 'Une liste de choses à faire' },
+    { mode: 'brut', nom: 'Transcription', desc: 'Le texte mot pour mot' }
+];
+
+function modeAnalyseChoisi() {
+    return document.querySelector('input[name="modeAnalyse"]:checked')?.value || 'resume';
+}
+
+/** Cartes des formats, construites une fois (sans innerHTML). */
+function construireFormatsAnalyse() {
+    const zone = $('choixModeAnalyse');
+    FORMATS_ANALYSE.forEach(f => {
+        const carte = element('label', `format-analyse mode-${f.mode}`);
+        carte.dataset.mode = f.mode;
+        const radio = element('input', 'sr-only');
+        radio.type = 'radio'; radio.name = 'modeAnalyse'; radio.value = f.mode;
+        radio.addEventListener('change', majBoutonAnalyse);
+        const pictogramme = element('span', 'format-analyse-icone');
+        pictogramme.appendChild(icone(ICONES_MODES[f.mode], 17));
+        const textes = element('span', 'format-analyse-textes');
+        textes.append(element('span', 'format-analyse-nom', f.nom), element('span', 'format-analyse-desc', f.desc));
+        carte.append(radio, pictogramme, textes);
+        zone.appendChild(carte);
+    });
+}
+
+function majBoutonAnalyse() {
+    const format = FORMATS_ANALYSE.find(f => f.mode === modeAnalyseChoisi());
+    const echec = $('panneauAnalyse').classList.contains('echec');
+    $('btnAnalyserLibelle').textContent = `${echec ? 'Relancer' : 'Analyser'} · ${format ? format.nom : 'Résumé'}`;
+}
+
+/** Remplit le panneau pour un audio non analysé ou dont l'analyse a échoué. */
+function preparerPanneauAnalyse(item) {
+    const echec = item.statut === STATUT_ERREUR;
+    const panneau = $('panneauAnalyse');
+    panneau.classList.toggle('echec', echec);
+    $('analyseTitre').textContent = echec ? "L'analyse n'a pas abouti" : 'Transformer cet audio en document';
+    $('panneauAnalyseTexte').textContent = echec
+        ? "Rien n'est perdu : l'audio est sauvegardé. Vous pouvez relancer l'analyse, dans le même format ou un autre."
+        : "L'audio est sauvegardé. Choisissez un format : Gemini transcrit puis structure le texte.";
+    $('analyseErreur').hidden = !echec;
+    $('analyseErreurTexte').textContent = echec ? (item.erreur || "Erreur inconnue.") : '';
+    const mode = FORMATS_ANALYSE.some(f => f.mode === (item.modeDemande || modeChoisi)) ? (item.modeDemande || modeChoisi) : 'resume';
+    const radio = document.querySelector(`input[name="modeAnalyse"][value="${mode}"]`);
+    if (radio) radio.checked = true;
+    const btn = $('btnAnalyserAudio');
+    btn.classList.remove('chargement');
+    btn.disabled = Boolean(requeteEnCours);
+    majBoutonAnalyse();
+}
+
 /** Analyse un audio sauvegardé mais pas encore analysé (onglet « Audios »). */
 async function analyserAudioSauvegarde() {
     const item = historiqueTranscriptions.find(i => i.id === idActuel);
     if (!item || !estAudioSeul(item) || requeteEnCours) return;
     const btn = $('btnAnalyserAudio');
     btn.disabled = true;
+    btn.classList.add('chargement');
     try {
+        const mode = modeAnalyseChoisi();
         const data = await appelApi(`/historique/${encodeURIComponent(item.id)}/analyser`, {
             method: 'POST',
-            body: JSON.stringify({ mode: $('selectModeAnalyse').value, hautePrecision: $('caseHautePrecisionAnalyse').checked })
+            body: JSON.stringify({ mode, hautePrecision: $('caseHautePrecisionAnalyse').checked })
         });
         if (!data.success) {
-            definirStatut(statut, data.error || "L'analyse n'a pas pu être lancée.", 'erreur');
+            afficherErreurAnalyse(data.error || "L'analyse n'a pas pu être lancée.");
             return;
         }
         Object.assign(item, versItemHistorique(data));
         if (idActuel === item.id) afficherDocument(item);
         suivreAnalyse(item);
     } catch {
-        if (token()) definirStatut(statut, "Erreur réseau : impossible de joindre le serveur.", 'erreur');
+        if (token()) afficherErreurAnalyse("Erreur réseau : impossible de joindre le serveur. Vérifiez votre connexion.");
     } finally {
+        btn.classList.remove('chargement');
         btn.disabled = Boolean(requeteEnCours);
     }
+}
+
+/** Erreur au lancement : affichée dans le panneau, là où l'utilisateur regarde. */
+function afficherErreurAnalyse(message) {
+    $('analyseErreurTexte').textContent = message;
+    $('analyseErreur').hidden = false;
+    definirStatut(statut, message, 'erreur');
 }
 
 /**
@@ -2374,6 +2443,7 @@ function brancherEvenements() {
     $('btnVitesse').addEventListener('click', changerVitesse);
     afficherVitesse();
     brancherOnde();
+    construireFormatsAnalyse();
     $('btnAnalyserAudio').addEventListener('click', analyserAudioSauvegarde);
     // Fusion haute précision : choix mémorisé
     const precision = lireStockageLocal('gemini_haute_precision') === '1';
