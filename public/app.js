@@ -301,6 +301,9 @@ function demarrerApplication() {
     afficherDestinataires();   // « M'ajouter » propose l'adresse du compte
     $('profil-email').title = email;
     $('badgeGoogle').hidden = true;
+    $('badgeEmail').hidden = true;
+    $('compteStats').hidden = true;
+    $('compteDepuis').hidden = true;
     const salut = $('salutation');
     salut.textContent = texteSalutation(email);
     salut.hidden = false;
@@ -438,6 +441,33 @@ function basculerMenuCompte() {
     $('menuCompte').hidden = false;
     $('btnCompte').setAttribute('aria-expanded', 'true');
     ongletActif('compte');
+    actualiserStockage();   // chiffres à jour à chaque ouverture
+}
+
+/** Mode de connexion, ancienneté et nombre d'enregistrements, en haut du menu du compte. */
+function afficherInfosCompte(data) {
+    $('badgeGoogle').hidden = !data.google;
+    $('badgeEmail').hidden = Boolean(data.google);
+    const depuis = data.dateCreation ? new Date(data.dateCreation) : null;
+    const zoneDepuis = $('compteDepuis');
+    zoneDepuis.hidden = !depuis || Number.isNaN(depuis.getTime());
+    if (!zoneDepuis.hidden) zoneDepuis.textContent = `Membre depuis ${depuis.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}`;
+    const stats = data.statistiques;
+    $('compteStats').hidden = !stats;
+    if (!stats) return;
+    const nb = (n) => Number(n) || 0;
+    $('compteNbDocuments').textContent = nb(stats.documents).toLocaleString('fr-FR');
+    $('compteLibDocuments').textContent = nb(stats.documents) > 1 ? 'documents' : 'document';
+    $('compteNbAudios').textContent = nb(stats.audios).toLocaleString('fr-FR');
+    $('compteLibAudios').textContent = nb(stats.audios) > 1 ? 'audios à analyser' : 'audio à analyser';
+    $('compteAudios').classList.toggle('a-traiter', nb(stats.audios) > 0);
+}
+
+/** Depuis le menu du compte : ouvre la bibliothèque sur l'onglet voulu. */
+function ouvrirBibliothequeDepuisCompte(filtre) {
+    fermerMenuCompte();
+    if (filtre) choisirFiltreBibliotheque(filtre);
+    definirSidebar(true);
 }
 
 /** Espace utilisé par les audios de l'utilisateur. */
@@ -445,7 +475,7 @@ async function actualiserStockage() {
     try {
         const data = await appelApi('/api/moi');
         if (!data.success || !data.stockage) return;
-        $('badgeGoogle').hidden = !data.google;
+        afficherInfosCompte(data);
         const { utilise, maximum } = data.stockage;
         // « 320 Mo » en dessous de 1 Go, « 1,2 Go » au-delà
         const taille = (o) => {
@@ -469,6 +499,11 @@ async function actualiserStockage() {
             barre.classList.toggle('moyen', pourcent >= 70 && pourcent < 90);
             barre.classList.toggle('plein', pourcent >= 90);
         });
+        // Conseil sous la jauge du menu : plus pressant quand l'espace se remplit
+        const conseil = $('stockageConseil');
+        conseil.textContent = pourcent >= 90 ? "Presque plein : libérez de l'espace"
+            : pourcent >= 70 ? "Bientôt plein : faire du tri" : "Gérer mes enregistrements";
+        $('btnGererStockage').classList.toggle('alerte', pourcent >= 70);
     } catch (err) {
         console.error("Erreur chargement stockage :", err);
     }
@@ -2385,6 +2420,9 @@ function brancherEvenements() {
     });
     $('voile').addEventListener('click', () => definirSidebar(false));
     $('btnCompte').addEventListener('click', (e) => { e.stopPropagation(); basculerMenuCompte(); });
+    $('compteDocuments').addEventListener('click', () => ouvrirBibliothequeDepuisCompte('documents'));
+    $('compteAudios').addEventListener('click', () => ouvrirBibliothequeDepuisCompte('audios'));
+    $('btnGererStockage').addEventListener('click', () => ouvrirBibliothequeDepuisCompte(null));
     $('navCompte').addEventListener('click', (e) => { e.stopPropagation(); basculerMenuCompte(); });
     $('navHistorique').addEventListener('click', () => { fermerMenuCompte(); definirSidebar(true); });
     $('navEnregistrer').addEventListener('click', () => {

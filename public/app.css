@@ -340,7 +340,7 @@ a.btn { text-decoration: none; }
 }
 .avatar:hover, .avatar[aria-expanded="true"] { box-shadow: 0 0 24px rgba(255, 201, 138, 0.5); transform: scale(1.04); }
 .menu-compte {
-    position: absolute; right: 0; top: calc(100% + 12px); width: 310px; z-index: 40;
+    position: absolute; right: 0; top: calc(100% + 12px); width: 330px; z-index: 40;
     background:
         radial-gradient(120% 80% at 100% 0%, rgba(182, 156, 255, 0.16), transparent 60%),
         radial-gradient(90% 70% at 0% 100%, rgba(255, 201, 138, 0.08), transparent 60%),
@@ -358,23 +358,55 @@ a.btn { text-decoration: none; }
 }
 @keyframes menu-apparition { from { opacity: 0; transform: translateY(-6px) scale(0.97); } }
 
-.menu-compte-entete { display: flex; align-items: center; gap: 12px; }
+.menu-compte-entete { display: flex; align-items: center; gap: 14px; }
 .menu-compte-avatar {
-    flex: none; width: 46px; height: 46px; border-radius: 50%; padding: 2px; background: var(--degrade-long);
+    flex: none; width: 54px; height: 54px; border-radius: 50%; padding: 2px; background: var(--degrade-long);
     box-shadow: 0 0 22px rgba(182, 156, 255, 0.35);
 }
 .menu-compte-avatar span {
     display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%;
-    background: var(--fond); font-family: var(--police-titre); font-weight: 700; font-size: 17px;
+    background: var(--fond); font-family: var(--police-titre); font-weight: 700; font-size: 20px;
 }
 .menu-compte-identite { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .menu-compte-libelle { font-size: 11px; color: var(--discret); text-transform: uppercase; letter-spacing: 0.08em; }
 .menu-compte-email { font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-compte-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.menu-compte-depuis { font-size: 11.5px; color: var(--discret); margin-top: 2px; }
 .badge-google {
-    align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; margin-top: 4px;
+    align-self: flex-start; display: inline-flex; align-items: center; gap: 5px;
     padding: 2px 9px 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--texte-2);
     background: var(--surface-2); border: 1px solid var(--bord);
 }
+
+/* Tuiles : documents et audios à analyser, ouvrent la bibliothèque */
+.compte-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.compte-tuile {
+    position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 10px;
+    align-items: center; padding: 11px 12px; border-radius: 16px; text-align: left; cursor: pointer; color: var(--texte);
+    background: linear-gradient(150deg, rgba(var(--teinte), 0.10), transparent 70%), var(--surface);
+    border: 1px solid var(--bord); transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.compte-tuile:hover { border-color: rgba(var(--teinte), 0.45); transform: translateY(-1px); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3); }
+.compte-tuile:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(var(--teinte), 0.45); }
+.compte-tuile-icone {
+    grid-row: 1 / 3; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center;
+    color: rgb(var(--teinte)); background: rgba(var(--teinte), 0.13); border: 1px solid rgba(var(--teinte), 0.24);
+}
+.compte-tuile-nombre { font-family: var(--police-titre); font-size: 19px; font-weight: 500; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.compte-tuile-libelle { font-size: 11.5px; line-height: 1.25; color: var(--discret); }
+/* Des audios attendent une analyse : pastille lumineuse */
+.compte-tuile.a-traiter::after {
+    content: ''; position: absolute; top: 10px; right: 10px; width: 7px; height: 7px; border-radius: 50%;
+    background: rgb(var(--teinte)); box-shadow: 0 0 10px rgba(var(--teinte), 0.9);
+}
+
+.stockage-gerer {
+    align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 -2px; padding: 0;
+    background: none; border: 0; cursor: pointer; font: inherit; font-size: 12px; font-weight: 700; color: var(--lilas);
+}
+.stockage-gerer svg { transition: transform 0.15s; }
+.stockage-gerer:hover svg { transform: translateX(2px); }
+.stockage-gerer.alerte { color: var(--or); }
 
 .stockage-menu {
     align-items: stretch; gap: 8px; padding: 12px 14px; border-radius: 16px;
