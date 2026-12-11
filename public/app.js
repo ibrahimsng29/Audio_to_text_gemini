@@ -23,6 +23,7 @@ let minuterieSauvegarde = null; // sauvegarde automatique en attente
 let fileSauvegardes = Promise.resolve();
 const DELAI_SAUVEGARDE_AUTO = 1200;    // ms après la dernière frappe
 let tailleMaxMo = 500;          // remplacée par la valeur du serveur (/api/config)
+let emailDisponible = true;     // false si le serveur ne peut pas envoyer d'e-mails (/api/config)
 
 const $ = (id) => document.getElementById(id);
 const resDiv = $('resultat');
@@ -250,7 +251,9 @@ async function chargerConfiguration() {
         const data = await (await fetch('/api/config')).json();
         $('auth-google').hidden = !data.google;
         if (Number(data.tailleMaxMo) > 0) tailleMaxMo = Number(data.tailleMaxMo);
+        if (data.email === false) emailDisponible = false;
     } catch { /* valeurs par défaut */ }
+    configurerPanneauPdf();
     $('tailleMaxTexte').textContent = texteTaille(tailleMaxMo);
 }
 
@@ -345,6 +348,8 @@ function reinitialiserEspaceTravail() {
     $('inputRechercheMobile').value = '';
     $('inputEmail').value = '';
     destinatairesPdf = [];
+    $('messagePdf').value = '';
+    majCompteurMessage();
     afficherDestinataires();
     $('inputFileAudio').value = '';
     viderDocument();
@@ -2058,7 +2063,7 @@ function basculerPanneauPdf() {
     if (panneau.hidden) fermerPanneauTraduction();
     panneau.hidden = !panneau.hidden;
     $('btnOuvrirPdf').setAttribute('aria-expanded', String(!panneau.hidden));
-    if (!panneau.hidden) $('inputEmail').focus();
+    if (!panneau.hidden) (emailDisponible ? $('inputEmail') : $('btnTelechargerPdf')).focus();
 }
 
 // Destinataires du PDF, affichés en pastilles
@@ -2111,6 +2116,64 @@ function ajouterMoi() {
     $('inputEmail').focus();
 }
 
+/** Sans e-mail côté serveur, le panneau ne propose que le téléchargement. */
+function configurerPanneauPdf() {
+    $('pdfChampsEmail').hidden = !emailDisponible;
+    $('btnEnvoyerEmail').hidden = !emailDisponible;
+    $('btnOuvrirPdfLibelle').textContent = emailDisponible ? 'Envoyer en PDF' : 'PDF';
+    $('pdfTitre').textContent = emailDisponible ? 'Envoyer en PDF' : 'Télécharger en PDF';
+    $('pdfSousTitre').textContent = emailDisponible
+        ? "Titres, listes et cases à cocher sont mis en page. Téléchargez-le ou envoyez-le par e-mail."
+        : "Titres, listes et cases à cocher sont mis en page. L'envoi par e-mail n'est pas activé sur ce serveur.";
+    $('btnTelechargerPdf').classList.toggle('btn-primaire', !emailDisponible);
+    $('btnTelechargerPdf').classList.toggle('btn-secondaire', emailDisponible);
+}
+
+function majCompteurMessage() {
+    const n = $('messagePdf').value.length;
+    $('messagePdfCompteur').hidden = n < 800;
+    $('messagePdfCompteur').textContent = `${n} / 1000`;
+}
+
+/** Télécharge le PDF mis en page, sans passer par l'e-mail. */
+async function telechargerPdf() {
+    const texte = texteResultat();
+    const statutEmail = $('statutEmail');
+    if (!texte) return definirStatut(statutEmail, "Aucun texte à mettre en page.", 'erreur');
+    const btn = $('btnTelechargerPdf');
+    btn.disabled = true;
+    btn.classList.add('chargement');
+    definirStatut(statutEmail, "Mise en page du PDF…", 'info');
+    try {
+        const response = await fetch('/api/pdf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token()}` },
+            body: JSON.stringify({ texteAAfficher: texte, titreSource: titreActuel, modePdf: modelePdfChoisi() })
+        });
+        if (response.status === 401) return gererExpirationSession();
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            return definirStatut(statutEmail, data.error || "Impossible de créer le PDF.", 'erreur');
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const lien = element('a');
+        lien.href = url;
+        // Même nom que côté serveur : le titre, sans les caractères interdits dans un nom de fichier
+        lien.download = `${String(titreActuel).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 80) || 'document'}.pdf`;
+        document.body.appendChild(lien);
+        lien.click();
+        lien.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+        definirStatut(statutEmail, "PDF téléchargé.", 'succes');
+    } catch {
+        if (token()) definirStatut(statutEmail, "Erreur réseau : le PDF n'a pas pu être créé.", 'erreur');
+    } finally {
+        btn.disabled = false;
+        btn.classList.remove('chargement');
+    }
+}
+
 function modelePdfChoisi() {
     return document.querySelector('input[name="modelePdf"]:checked')?.value || 'classique';
 }
@@ -2136,7 +2199,8 @@ async function envoyerPdf() {
                 emailDestinataire: destinatairesPdf.join(', '),
                 texteAAfficher: texte,
                 titreSource: titreActuel,
-                modePdf: modelePdfChoisi()
+                modePdf: modelePdfChoisi(),
+                message: $('messagePdf').value.trim()
             })
         });
         if (data.success) definirStatut(statutEmail, data.message || "PDF envoyé.", 'succes');
@@ -3194,6 +3258,8 @@ function brancherEvenements() {
     $('btnTexteOriginal').addEventListener('click', revenirTexteOriginal);
     $('btnOuvrirPdf').addEventListener('click', basculerPanneauPdf);
     $('btnEnvoyerEmail').addEventListener('click', envoyerPdf);
+    $('btnTelechargerPdf').addEventListener('click', telechargerPdf);
+    $('messagePdf').addEventListener('input', majCompteurMessage);
     $('inputEmail').addEventListener('keydown', (e) => {
         const saisie = e.target;
         if (e.key === 'Enter') {

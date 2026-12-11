@@ -2,7 +2,7 @@
 
 Application web qui transcrit et analyse des enregistrements audio (micro ou fichier) avec Google Gemini :
 résumé, plan de cours + quiz, compte-rendu de réunion, liste de tâches, transcription brute.
-Les résultats sont modifiables (sauvegarde automatique), traduisibles et peuvent être envoyés en PDF par e-mail.
+Les résultats sont modifiables (sauvegarde automatique), traduisibles, et peuvent être téléchargés en PDF ou envoyés en PDF par e-mail.
 Chaque audio est sauvegardé automatiquement dès sa réception, quel que soit le format choisi, et se retrouve dans
 l'onglet « Audios » de la bibliothèque (réécoute, téléchargement). Si l'analyse échoue ou est annulée, l'audio reste
 là et peut être analysé plus tard.
@@ -51,7 +51,7 @@ L'application est servie sur http://localhost:3000.
 
 | Fichier | Rôle |
 |---|---|
-| `server.js` | Serveur Express : API, authentification, quotas, Gemini, PDF, e-mails. |
+| `server.js` | Serveur Express : API, authentification, quotas, Gemini, e-mails. |
 | `public/index.html` | Page de l'application. |
 | `public/app.css` | Styles de l'interface (thème « Orbe »), sans bibliothèque externe. |
 | `public/orbe.js` | Animation de l'orbe d'enregistrement (réagit au micro) et du ciel étoilé. |
@@ -59,6 +59,7 @@ L'application est servie sur http://localhost:3000.
 | `lib/pipeline.js` | Pipeline d'analyse : compression, segments, API Files, transcription, fusion. |
 | `lib/orchestrateur.js` | Choix des modèles Gemini, bascule et pauses sur les erreurs 429 / 503. |
 | `lib/audio.js` | ffmpeg : conversion, durée, découpage avec chevauchement, horodatages. |
+| `lib/pdf.js` | Mise en page du PDF : lecture du Markdown (titres, puces, cases à cocher, listes numérotées, gras) et trois modèles. |
 | `lib/utils.js` | Fonctions utilitaires testées par `npm test`. |
 
 L'interface ne charge rien depuis un site tiers : les polices (Manrope, Unbounded) sont fournies par
@@ -125,7 +126,7 @@ Protections :
 - **Quota de stockage** : quand l'espace d'un utilisateur (ou du site) est plein, la transcription est enregistrée
   mais pas l'audio, et un message l'indique. L'espace utilisé s'affiche sous l'adresse e-mail.
 - **Limites par utilisateur et par heure** : 20 analyses, 30 traductions, 10 envois de PDF (5 destinataires maximum
-  par envoi). Connexion et inscription : 10 tentatives par 15 minutes et par adresse IP.
+  par envoi), 40 téléchargements de PDF. Connexion et inscription : 10 tentatives par 15 minutes et par adresse IP.
 - **Sauvegarde automatique** : les corrections du texte sont enregistrées 1,2 s après la dernière frappe, ainsi qu'au
   changement de document, à la déconnexion et à la fermeture de l'onglet.
 - **Sauvegarde automatique de l'audio** : l'audio est stocké dès sa réception, avant l'analyse par Gemini (dans la
@@ -153,7 +154,7 @@ npm test
 | POST | `/api/login` | Connexion, renvoie un jeton valable 24 h (403 `EMAIL_NON_VERIFIE` si l'adresse n'est pas confirmée). |
 | GET | `/api/verifier-email?jeton=…` | Lien reçu par e-mail ; redirige vers `/?verification=ok`, `expiree` ou `invalide`. |
 | POST | `/api/renvoyer-verification` | `email` ; renvoie le lien (au plus une fois toutes les 2 minutes). |
-| GET | `/api/config` | Options de connexion proposées (`google` : vrai ou faux). |
+| GET | `/api/config` | Options proposées : connexion Google (`google`) et envoi d'e-mails (`email`), vrai ou faux. |
 | GET | `/api/auth/google` | Redirige vers Google ; au retour (`/api/auth/google/callback`), remet un code à usage unique (`/#connexion=…`) ou redirige vers `/?google=erreur`, `annule`, `email`, `conflit`, `liaison`. |
 | POST | `/api/auth/google/session` | Échange le code à usage unique (`{ code }`) contre la session (`token`, `email`). |
 | GET | `/api/moi` | E-mail, connexion Google, date d'inscription, nombre de documents et d'audios, espace de stockage utilisé. |
@@ -173,4 +174,5 @@ npm test
 | DELETE | `/historique/:id` | Supprime la transcription et son audio. |
 | GET | `/audio/:id` | Fichier audio d'une transcription. |
 | POST | `/traduire` | `texteOriginal`, `langueCible` (anglais, espagnol, allemand, italien, portugais, néerlandais, russe, turc, arabe, français). |
-| POST | `/envoyer-pdf` | `emailDestinataire`, `texteAAfficher`, `titreSource`, `modePdf` (`classique`, `executif`, `academique`). |
+| POST | `/api/pdf` | Renvoie le PDF à télécharger : `texteAAfficher`, `titreSource`, `modePdf` (`classique`, `executif`, `academique`). |
+| POST | `/envoyer-pdf` | Mêmes champs, plus `emailDestinataire` et `message` (facultatif, 1 000 caractères au plus, ajouté au texte de l'e-mail). |
