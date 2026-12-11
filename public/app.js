@@ -832,7 +832,9 @@ function viderDocument() {
     $('panneauPdf').hidden = true;
     $('btnOuvrirPdf').setAttribute('aria-expanded', 'false');
     fermerPanneauTraduction();
-    $('modeEditionBadge').hidden = true;
+    $('barreEdition').hidden = true;
+    fermerRecherche();
+    definirConcentration(false);
     reinitialiserTraduction();
     $('statutEmail').textContent = '';
     $('panneauAnalyse').hidden = true;
@@ -859,7 +861,7 @@ function afficherDocument(item) {
         ? "Analyse en cours… Vous pouvez quitter la page : le résultat sera enregistré et s'affichera ici."
         : audioSeul ? "Pas encore de texte : lancez l'analyse ci-dessus." : "Le texte structuré apparaîtra ici.";
     if (audioSeul) resDiv.removeAttribute('contenteditable');
-    else resDiv.setAttribute('contenteditable', 'true');
+    else activerEdition();
     $('actionsContainer').hidden = audioSeul;
     $('panneauPdf').hidden = true;
     $('btnOuvrirPdf').setAttribute('aria-expanded', 'false');
@@ -869,7 +871,8 @@ function afficherDocument(item) {
     // Rien à lire ni à corriger tant que l'audio n'est pas analysé : le panneau suffit.
     $('document').classList.toggle('document-sans-texte', panneauVisible);
     if (panneauVisible) preparerPanneauAnalyse(item);
-    $('modeEditionBadge').hidden = audioSeul;
+    $('barreEdition').hidden = audioSeul;
+    if (audioSeul) { fermerRecherche(); definirConcentration(false); }
     reinitialiserTraduction();
     $('statutEmail').textContent = '';
     definirEtatSauvegarde('');
@@ -943,7 +946,9 @@ function messageDocument(titre, meta) {
     resDiv.removeAttribute('contenteditable');
     $('actionsContainer').hidden = true;
     $('panneauPdf').hidden = true;
-    $('modeEditionBadge').hidden = true;
+    $('barreEdition').hidden = true;
+    fermerRecherche();
+    definirConcentration(false);
     reinitialiserTraduction();
     $('panneauAnalyse').hidden = true;
     $('document').classList.remove('document-sans-texte');
@@ -988,7 +993,7 @@ function sauvegarderMaintenant({ fermeture = false } = {}) {
         if (data.success && item) item.texte = texte;
         if (id !== idActuel || minuterieSauvegarde !== null) return;   // une autre sauvegarde a pris le relais
         if (data.success) {
-            definirEtatSauvegarde("Enregistré automatiquement", 'succes');
+            definirEtatSauvegarde("Enregistré", 'succes');
             mettreAJourAffichageHistorique();
         } else {
             definirEtatSauvegarde(data.error || "Impossible d'enregistrer les modifications.", 'erreur');
@@ -2145,6 +2150,313 @@ async function envoyerPdf() {
 }
 
 // =========================================================
+// ÉDITEUR : barre d'outils, recherche et remplacement, taille du texte, concentration
+// =========================================================
+// Le texte est du Markdown brut : les outils ajoutent ou retirent les marques (« ## », « - », « **… ** »).
+// Chaque modification passe par execCommand('insertText') pour rester annulable avec Ctrl+Z.
+
+/** Rend le texte modifiable, en texte brut quand le navigateur le permet (pas de mise en forme collée). */
+function activerEdition() {
+    try { resDiv.contentEditable = 'plaintext-only'; } catch { resDiv.contentEditable = 'true'; }
+    if (resDiv.contentEditable !== 'plaintext-only') resDiv.contentEditable = 'true';
+}
+
+/** Position dans le texte (en caractères) d'un point du DOM de l'éditeur. */
+function positionTexte(noeud, decalage) {
+    const r = document.createRange();
+    r.setStart(resDiv, 0);
+    r.setEnd(noeud, decalage);
+    return r.toString().length;
+}
+
+/** Point du DOM correspondant à une position dans le texte. */
+function pointDom(position) {
+    const parcours = document.createTreeWalker(resDiv, NodeFilter.SHOW_TEXT);
+    let reste = position, dernier = null;
+    for (let n = parcours.nextNode(); n; n = parcours.nextNode()) {
+        if (reste <= n.length) return [n, reste];
+        reste -= n.length;
+        dernier = n;
+    }
+    return dernier ? [dernier, dernier.length] : [resDiv, 0];
+}
+
+function plageDom(debut, fin) {
+    const r = document.createRange();
+    r.setStart(...pointDom(debut));
+    r.setEnd(...pointDom(fin));
+    return r;
+}
+
+/** Sélection actuelle dans l'éditeur, en positions [début, fin] ; null si elle est ailleurs. */
+function selectionEditeur() {
+    const sel = window.getSelection();
+    if (!sel.rangeCount || !resDiv.contains(sel.anchorNode)) return null;
+    const r = sel.getRangeAt(0);
+    return [positionTexte(r.startContainer, r.startOffset), positionTexte(r.endContainer, r.endOffset)];
+}
+
+function selectionner(debut, fin = debut) {
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(plageDom(debut, fin));
+}
+
+/** Remplace une portion du texte, de façon annulable, puis place la sélection. */
+function remplacerTexte(debut, fin, texte, apres) {
+    resDiv.focus({ preventScroll: true });
+    selectionner(debut, fin);
+    if (texte) document.execCommand('insertText', false, texte);
+    else if (fin > debut) document.execCommand('delete');
+    if (apres) selectionner(...apres);
+}
+
+const MARQUES_LIGNE = {
+    titre: { motif: /^#{1,6}\s+/, prefixe: '## ' },
+    liste: { motif: /^\s*[-*+]\s+(?!\[[ xX]\])/, prefixe: '- ' },
+    case: { motif: /^\s*[-*+]\s+\[[ xX]\]\s*/, prefixe: '- [ ] ' }
+};
+const TOUTE_MARQUE_LIGNE = /^(#{1,6}\s+|\s*[-*+]\s+(\[[ xX]\]\s*)?)/;
+
+/** Ajoute ou retire une marque en début de chaque ligne sélectionnée (titre, puce, case). */
+function basculerMarqueLigne(type) {
+    if (!estEditable()) return;
+    const { motif, prefixe } = MARQUES_LIGNE[type];
+    const texte = resDiv.textContent;
+    const [a, b] = selectionEditeur() || [texte.length, texte.length];
+    const debut = texte.lastIndexOf('\n', a - 1) + 1;
+    let fin = texte.indexOf('\n', b > a && texte[b - 1] === '\n' ? b - 1 : b);
+    if (fin === -1) fin = texte.length;
+    const lignes = texte.slice(debut, fin).split('\n');
+    const pleines = lignes.filter(l => l.trim());
+    const retirer = pleines.length > 0 && pleines.every(l => motif.test(l));
+    const nouvelles = lignes.map(l => {
+        if (!l.trim() && lignes.length > 1) return l;
+        return retirer ? l.replace(motif, '') : prefixe + l.replace(TOUTE_MARQUE_LIGNE, '');
+    });
+    const bloc = nouvelles.join('\n');
+    const apres = a === b ? [Math.max(debut, a + bloc.length - (fin - debut))] : [debut, debut + bloc.length];
+    remplacerTexte(debut, fin, bloc, apres);
+}
+
+/** Met la sélection en gras (**…**) ou retire le gras. */
+function basculerGras() {
+    if (!estEditable()) return;
+    const texte = resDiv.textContent;
+    const [a, b] = selectionEditeur() || [texte.length, texte.length];
+    const choisi = texte.slice(a, b);
+    if (a === b) return remplacerTexte(a, b, '****', [a + 2]);
+    if (choisi.length >= 4 && choisi.startsWith('**') && choisi.endsWith('**')) {
+        return remplacerTexte(a, b, choisi.slice(2, -2), [a, b - 4]);
+    }
+    if (texte.slice(a - 2, a) === '**' && texte.slice(b, b + 2) === '**') {
+        return remplacerTexte(a - 2, b + 2, choisi, [a - 2, b - 2]);
+    }
+    remplacerTexte(a, b, `**${choisi}**`, [a + 2, b + 2]);
+}
+
+const estEditable = () => resDiv.isContentEditable && !$('barreEdition').hidden;
+
+function annulerOuRetablir(commande) {
+    if (!estEditable()) return;
+    resDiv.focus({ preventScroll: true });
+    document.execCommand(commande);
+}
+
+// ---------- Rechercher et remplacer ----------
+let correspondances = [];   // plages [début, fin[ trouvées dans le texte
+let rangCourant = -1;
+let minuterieRecherche = null;
+let nombreRemplaces = 0;   // affiché après « Tout remplacer », jusqu'à la prochaine recherche
+const surlignageDisponible = typeof CSS !== 'undefined' && 'highlights' in CSS && typeof Highlight === 'function';
+
+function ouvrirRecherche() {
+    if (!estEditable()) return;
+    const barre = $('barreRecherche');
+    barre.hidden = false;
+    $('btnRechercherTexte').setAttribute('aria-expanded', 'true');
+    // La sélection devient le terme cherché (si elle tient sur une ligne)
+    const sel = selectionEditeur();
+    if (sel && sel[1] > sel[0]) {
+        const choisi = resDiv.textContent.slice(...sel);
+        if (!choisi.includes('\n') && choisi.length <= 80) $('champChercher').value = choisi;
+    }
+    $('champChercher').focus();
+    $('champChercher').select();
+    majRecherche({ depuis: sel ? sel[0] : 0 });
+}
+
+function fermerRecherche({ rendreFocus = false } = {}) {
+    if ($('barreRecherche').hidden) return;
+    $('barreRecherche').hidden = true;
+    $('btnRechercherTexte').setAttribute('aria-expanded', 'false');
+    nombreRemplaces = 0;
+    correspondances = [];
+    rangCourant = -1;
+    if (surlignageDisponible) { CSS.highlights.delete('recherche'); CSS.highlights.delete('recherche-courante'); }
+    if (rendreFocus) resDiv.focus({ preventScroll: true });
+}
+
+/** Recalcule les résultats (terme modifié ou texte modifié). `depuis` : position à partir de laquelle viser. */
+function majRecherche({ depuis = null, defiler = true } = {}) {
+    if ($('barreRecherche').hidden) return;
+    const terme = normaliserRecherche($('champChercher').value);
+    const ancien = correspondances[rangCourant]?.[0] ?? 0;
+    correspondances = terme ? plagesTrouvees(resDiv.textContent, terme, 2000) : [];
+    if (correspondances.length === 0) rangCourant = -1;
+    else {
+        const reference = depuis ?? ancien;
+        rangCourant = Math.max(0, correspondances.findIndex(([d]) => d >= reference));
+    }
+    afficherCorrespondances(defiler);
+}
+
+function afficherCorrespondances(defiler = true) {
+    const terme = $('champChercher').value.trim();
+    const compte = $('rechercheCompte');
+    compte.textContent = !terme ? '' : correspondances.length > 0 ? `${rangCourant + 1} / ${correspondances.length}`
+        : nombreRemplaces ? `${nombreRemplaces} remplacé${nombreRemplaces > 1 ? 's' : ''}` : 'Aucun';
+    compte.classList.toggle('aucun', Boolean(terme) && correspondances.length === 0 && !nombreRemplaces);
+    $('btnRemplacer').disabled = $('btnToutRemplacer').disabled = correspondances.length === 0;
+    $('btnPrecedent').disabled = $('btnSuivant').disabled = correspondances.length < 2;
+    if (!surlignageDisponible) return;
+    CSS.highlights.set('recherche', new Highlight(...correspondances.map(([d, f]) => plageDom(d, f))));
+    const courante = correspondances[rangCourant];
+    if (!courante) return CSS.highlights.delete('recherche-courante');
+    const plage = plageDom(...courante);
+    CSS.highlights.set('recherche-courante', new Highlight(plage));
+    if (defiler) amenerEnVue(plage);
+}
+
+/** Fait défiler la page pour que le résultat soit visible, sous la barre du haut et la barre d'outils. */
+function amenerEnVue(plage) {
+    const rect = plage.getBoundingClientRect();
+    if (!rect.height) return;
+    const haut = $('barreRecherche').getBoundingClientRect().bottom + 12;
+    const bas = window.innerHeight - (estMobile() ? 110 : 24);
+    if (rect.top < haut || rect.bottom > bas) window.scrollBy({ top: rect.top - (haut + bas) / 2, behavior: 'smooth' });
+}
+
+function allerAuResultat(sens) {
+    if (correspondances.length === 0) return;
+    rangCourant = (rangCourant + sens + correspondances.length) % correspondances.length;
+    afficherCorrespondances();
+}
+
+function remplacerCourant() {
+    const courante = correspondances[rangCourant];
+    if (!courante) return;
+    const remplacement = $('champRemplacer').value;
+    remplacerTexte(courante[0], courante[1], remplacement);
+    majRecherche({ depuis: courante[0] + remplacement.length });
+    $('btnRemplacer').focus();
+}
+
+function toutRemplacer() {
+    if (correspondances.length === 0) return;
+    const remplacement = $('champRemplacer').value;
+    const texte = resDiv.textContent;
+    let nouveau = '', pos = 0;
+    for (const [d, f] of correspondances) { nouveau += texte.slice(pos, d) + remplacement; pos = f; }
+    nouveau += texte.slice(pos);
+    const nombre = correspondances.length;
+    remplacerTexte(0, texte.length, nouveau, [0]);   // un seul pas d'annulation
+    nombreRemplaces = nombre;
+    majRecherche({ depuis: 0, defiler: false });
+    $('btnToutRemplacer').focus();
+}
+
+// ---------- Taille du texte et mode concentration ----------
+const TAILLES_TEXTE = [14, 15.5, 17, 19, 21];
+let rangTaille = (() => {
+    const i = Number(lireStockageLocal('gemini_taille_texte'));
+    return Number.isInteger(i) && i >= 0 && i < TAILLES_TEXTE.length ? i : 1;
+})();
+
+function appliquerTailleTexte() {
+    $('zoneTextes').style.setProperty('--taille-texte', `${TAILLES_TEXTE[rangTaille]}px`);
+    $('btnTailleMoins').disabled = rangTaille === 0;
+    $('btnTaillePlus').disabled = rangTaille === TAILLES_TEXTE.length - 1;
+}
+
+function changerTailleTexte(sens) {
+    rangTaille = Math.min(TAILLES_TEXTE.length - 1, Math.max(0, rangTaille + sens));
+    ecrireStockageLocal('gemini_taille_texte', String(rangTaille));
+    appliquerTailleTexte();
+}
+
+function definirConcentration(actif) {
+    document.body.classList.toggle('concentration', actif);
+    $('btnConcentration').setAttribute('aria-pressed', String(actif));
+    $('btnConcentration').title = actif ? 'Quitter le mode concentration (Échap)' : 'Mode concentration (Échap pour sortir)';
+    if (actif) {
+        definirSidebar(false);
+        $('document').scrollIntoView({ block: 'start' });
+    }
+}
+
+/** Raccourcis clavier dans l'éditeur. */
+function raccourcisEditeur(e) {
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod || e.altKey) return;
+    const touche = e.key.toLowerCase();
+    if (touche === 's') {   // pas de fenêtre « Enregistrer la page » : on enregistre le document
+        e.preventDefault();
+        if (minuterieSauvegarde !== null) sauvegarderMaintenant();
+        else if (idActuel) definirEtatSauvegarde('Enregistré', 'succes');
+    } else if (touche === 'b') {
+        e.preventDefault();
+        basculerGras();
+    } else if (touche === 'f' || touche === 'h') {
+        e.preventDefault();
+        ouvrirRecherche();
+    }
+}
+
+function brancherEditeur() {
+    $('btnAnnulerEdition').addEventListener('click', () => annulerOuRetablir('undo'));
+    $('btnRetablirEdition').addEventListener('click', () => annulerOuRetablir('redo'));
+    $('btnTitre').addEventListener('click', () => basculerMarqueLigne('titre'));
+    $('btnGras').addEventListener('click', basculerGras);
+    $('btnListe').addEventListener('click', () => basculerMarqueLigne('liste'));
+    $('btnCase').addEventListener('click', () => basculerMarqueLigne('case'));
+    // Les boutons ne prennent pas le focus à la souris : la sélection du texte reste en place.
+    $('barreEdition').addEventListener('mousedown', (e) => { if (e.target.closest('.outil')) e.preventDefault(); });
+    $('btnRechercherTexte').addEventListener('click', () => ($('barreRecherche').hidden ? ouvrirRecherche() : fermerRecherche({ rendreFocus: true })));
+    $('btnTailleMoins').addEventListener('click', () => changerTailleTexte(-1));
+    $('btnTaillePlus').addEventListener('click', () => changerTailleTexte(1));
+    $('btnConcentration').addEventListener('click', () => definirConcentration(!document.body.classList.contains('concentration')));
+
+    $('champChercher').addEventListener('input', () => { nombreRemplaces = 0; majRecherche({ depuis: 0 }); });
+    const clavierRecherche = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fermerRecherche({ rendreFocus: true }); }
+        else if (e.key === 'Enter' && e.target.id === 'champChercher') { e.preventDefault(); allerAuResultat(e.shiftKey ? -1 : 1); }
+        else if (e.key === 'Enter' && e.target.id === 'champRemplacer') { e.preventDefault(); remplacerCourant(); $('champRemplacer').focus(); }
+    };
+    $('barreRecherche').addEventListener('keydown', clavierRecherche);
+    $('btnPrecedent').addEventListener('click', () => allerAuResultat(-1));
+    $('btnSuivant').addEventListener('click', () => allerAuResultat(1));
+    $('btnFermerRecherche').addEventListener('click', () => fermerRecherche({ rendreFocus: true }));
+    $('btnRemplacer').addEventListener('click', remplacerCourant);
+    $('btnToutRemplacer').addEventListener('click', toutRemplacer);
+
+    resDiv.addEventListener('keydown', raccourcisEditeur);
+    // Navigateurs sans « plaintext-only » : on colle toujours du texte brut.
+    resDiv.addEventListener('paste', (e) => {
+        if (resDiv.contentEditable === 'plaintext-only') return;
+        e.preventDefault();
+        document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+    });
+    // Texte changé (saisie, traduction, autre document) : les résultats suivent.
+    new MutationObserver(() => {
+        if ($('barreRecherche').hidden) return;
+        clearTimeout(minuterieRecherche);
+        minuterieRecherche = setTimeout(() => majRecherche({ defiler: false }), 120);
+    }).observe(resDiv, { childList: true, characterData: true, subtree: true });
+    appliquerTailleTexte();
+}
+
+// =========================================================
 // HISTORIQUE
 // =========================================================
 async function chargerHistoriqueDepuisBDD(suite = false) {
@@ -2339,12 +2651,12 @@ function aplatir(texte) {
 const normaliserRecherche = (texte) => aplatir(texte).plat;
 
 /** Plages [début, fin[ du texte d'origine où apparaît le terme (déjà normalisé). */
-function plagesTrouvees(texte, terme) {
+function plagesTrouvees(texte, terme, maximum = 20) {
     if (!terme) return [];
     const { plat, positions } = aplatir(texte);
     const plages = [];
     let i = plat.indexOf(terme);
-    while (i !== -1 && plages.length < 20) {
+    while (i !== -1 && plages.length < maximum) {
         plages.push([positions[i], positions[i + terme.length - 1] + 1]);
         i = plat.indexOf(terme, i + terme.length);
     }
@@ -2803,6 +3115,7 @@ function brancherEvenements() {
         }
         if (e.key !== 'Escape') return;
         if (menuHistorique) return fermerMenuHistorique({ rendreFocus: true });
+        if (document.body.classList.contains('concentration')) return definirConcentration(false);
         fermerMenuCompte();
         if ($('sidebar').classList.contains('ouverte')) definirSidebar(false);
     });
@@ -2835,6 +3148,7 @@ function brancherEvenements() {
 
     // Document
     $('btnCopier').addEventListener('click', copier);
+    brancherEditeur();
     resDiv.addEventListener('input', planifierSauvegarde);
     resDiv.addEventListener('input', majStatistiques);
     resDiv.addEventListener('input', suivreEditionTraduction);
