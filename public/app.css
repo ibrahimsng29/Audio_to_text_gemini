@@ -1562,3 +1562,22 @@ body.concentration .document-texte { max-width: none; }
     .barre-recherche { top: calc(var(--hauteur-topbar) + 56px); }
     body.concentration .principal { padding: 12px 10px 24px; }
 }
+
+/* ---------- Envoi en PDF : message et téléchargement ---------- */
+.pdf-champs-email { display: flex; flex-direction: column; gap: 18px; }
+.pdf-champs-email[hidden] { display: none; }
+.champ-facultatif { margin-left: 6px; font-weight: 500; font-size: 11px; color: var(--discret); text-transform: none; letter-spacing: 0; }
+.pdf-message {
+    width: 100%; min-height: 64px; resize: vertical; padding: 11px 14px; border-radius: 14px; font: inherit; font-size: 14px; line-height: 1.5;
+    color: var(--texte); background: rgba(10, 7, 20, 0.6); border: 1px solid var(--bord-2); outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+.pdf-message::placeholder { color: var(--discret); }
+.pdf-message:focus { border-color: var(--lilas); box-shadow: 0 0 0 3px rgba(182, 156, 255, 0.18); }
+.panneau-pdf .pdf-pied .btn { gap: 8px; }
+@media (max-width: 767px) {
+    .panneau-pdf .pdf-pied { display: grid; grid-template-columns: 1fr 1fr; }
+    .panneau-pdf .pdf-pied .pdf-statut { grid-column: 1 / -1; }
+    .panneau-pdf .pdf-pied .btn[hidden] { display: none; }
+    .panneau-pdf .pdf-pied:has(#btnEnvoyerEmail[hidden]) #btnTelechargerPdf { grid-column: 1 / -1; }
+}

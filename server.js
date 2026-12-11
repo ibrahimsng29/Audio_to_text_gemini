@@ -3,7 +3,6 @@ import multer from 'multer';
 import cors from 'cors';
 import { GoogleGenAI } from '@google/genai';
 import 'dotenv/config';
-import PDFDocument from 'pdfkit';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
@@ -17,12 +16,13 @@ import {
     MODES, LANGUES, MODELES_PDF, LIMITES,
     normaliserEmail, validerMotDePasse, analyserDestinataires, nettoyerTitre, validerTexte,
     extensionPourMime, estMimeAutorise, mimeDeBase,
-    estErreurTemporaire, retirerEmojis, estMajoritairementArabe, corrigerNombresArabes,
+    estErreurTemporaire,
     cleQuotaDuJour, hacherJeton, entierEnv, formaterTaille,
     lireCookie, decoderJwt, profilGoogleValide, creerPkce, signatureJwtValide, kidDuJwt
 } from './lib/utils.js';
 import { creerOrchestrateur, lireListeModeles, MODELES_PAR_DEFAUT } from './lib/orchestrateur.js';
 import { analyserAudio, STATUTS } from './lib/pipeline.js';
+import { genererPdf, nomFichierPdf } from './lib/pdf.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -335,6 +335,7 @@ const limiteAuth = limiteur(15, 10, "Trop de tentatives. Réessayez dans 15 minu
 const limiteTranscription = limiteur(60, 20, "Limite atteinte : 20 analyses par heure.", true);
 const limiteTraduction = limiteur(60, 30, "Limite atteinte : 30 traductions par heure.", true);
 const limitePdf = limiteur(60, 10, "Limite atteinte : 10 envois de PDF par heure.", true);
+const limiteTelechargementPdf = limiteur(60, 40, "Limite atteinte : 40 téléchargements de PDF par heure.", true);
 
 // ==========================================
 // 🔄 GEMINI (voir lib/orchestrateur.js et lib/pipeline.js)
@@ -554,7 +555,7 @@ const CodeConnexion = mongoose.model('CodeConnexion', codeConnexionSchema);
 
 // Public : indique à la page quelles options de connexion proposer.
 app.get('/api/config', (req, res) => {
-    res.json({ success: true, google: GOOGLE_CONFIGURE, tailleMaxMo: TAILLE_MAX_FICHIER / MO });
+    res.json({ success: true, google: GOOGLE_CONFIGURE, email: EMAIL_CONFIGURE, tailleMaxMo: TAILLE_MAX_FICHIER / MO });
 });
 
 app.get('/api/auth/google', limiteAuth, async (req, res) => {
@@ -1340,96 +1341,79 @@ app.post('/traduire', verifierToken, limiteTraduction, async (req, res, next) =>
 // ==========================================
 // 📄 ENVOI DU PDF PAR E-MAIL (API REST BREVO)
 // ==========================================
-const POLICES = {
-    normale: require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans.ttf'),
-    grasse: require.resolve('dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf')
-};
-
-function genererPdf({ texte, titre, modele }) {
-    return new Promise((resolve, reject) => {
-        const doc = new PDFDocument({ margin: 50, size: 'A4', bufferPages: true, info: { Title: titre } });
-        const morceaux = [];
-        doc.on('data', m => morceaux.push(m));
-        doc.on('end', () => resolve(Buffer.concat(morceaux)));
-        doc.on('error', reject);
-
-        doc.registerFont('normale', POLICES.normale);
-        doc.registerFont('grasse', POLICES.grasse);
-
-        const contenu = corrigerNombresArabes(retirerEmojis(texte).trim());
-        const optionsTexte = estMajoritairementArabe(contenu)
-            ? { align: 'right', features: ['rtla'] }
-            : { align: 'justify' };
-        const largeur = doc.page.width - 100;
-        const dateGeneration = new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris' });
-
-        if (modele === 'executif') {
-            doc.rect(0, 0, doc.page.width, 90).fill('#0f172a');
-            doc.font('grasse').fontSize(22).fillColor('#38bdf8').text('NOTE DE SYNTHÈSE', 50, 30);
-            doc.font('normale').fontSize(10).fillColor('#94a3b8').text(`Généré le ${dateGeneration} | Source : ${titre}`, 50, 60, { width: largeur });
-            doc.moveDown(3);
-            doc.font('grasse').fontSize(14).fillColor('#0f172a').text('Points clés & analyse', 50, doc.y, { underline: true });
-            doc.moveDown(0.5);
-            doc.font('normale').fontSize(10).fillColor('#334155').text(contenu, { lineGap: 6, ...optionsTexte });
-        } else if (modele === 'academique') {
-            doc.font('grasse').fontSize(20).fillColor('#1e1b4b').text('Notes de cours & étude', { align: 'center' });
-            doc.font('normale').fontSize(10).fillColor('#6b7280').text(`Sujet : ${titre}`, { align: 'center' });
-            doc.moveDown();
-            doc.lineWidth(2).strokeColor('#4f46e5').moveTo(50, doc.y).lineTo(50 + largeur, doc.y).stroke();
-            doc.moveDown();
-            doc.font('normale').fontSize(11).fillColor('#1f2937').text(contenu, { lineGap: 8, ...optionsTexte });
-        } else {
-            doc.font('grasse').fontSize(20).fillColor('#4f46e5').text('Compte-rendu audio - Gemini');
-            doc.font('normale').fontSize(10).fillColor('#64748b').text(`Généré le : ${dateGeneration}`);
-            doc.moveDown();
-            doc.font('grasse').fontSize(12).fillColor('#334155').text(`Source : ${titre}`);
-            doc.moveDown();
-            doc.lineWidth(1).strokeColor('#e2e8f0').moveTo(50, doc.y).lineTo(50 + largeur, doc.y).stroke();
-            doc.moveDown();
-            doc.font('normale').fontSize(11).fillColor('#1e293b').text(contenu, { lineGap: 6, ...optionsTexte });
-        }
-
-        // Pied de page sur chaque page
-        const pages = doc.bufferedPageRange();
-        for (let i = 0; i < pages.count; i++) {
-            doc.switchToPage(pages.start + i);
-            const margeBas = doc.page.margins.bottom;
-            doc.page.margins.bottom = 0;
-            doc.font('normale').fontSize(8).fillColor('#94a3b8')
-                .text(`Document généré automatiquement — page ${i + 1}/${pages.count}`, 50, doc.page.height - 35, { align: 'center', width: largeur });
-            doc.page.margins.bottom = margeBas;
-        }
-        doc.end();
-    });
+/** Champs communs au téléchargement et à l'envoi : texte, modèle, titre (ou un message d'erreur). */
+function lireDemandePdf(body) {
+    const erreur = validerTexte(body?.texteAAfficher);
+    if (erreur) return { erreur };
+    return {
+        texte: body.texteAAfficher,
+        modele: MODELES_PDF.includes(body?.modePdf) ? body.modePdf : 'classique',
+        titre: nettoyerTitre(body?.titreSource, 'Document')
+    };
 }
+
+/** Message facultatif joint à l'e-mail : texte brut, 1 000 caractères au plus. */
+function lireMessagePdf(valeur) {
+    if (valeur === undefined || valeur === null || valeur === '') return { message: '' };
+    if (typeof valeur !== 'string') return { erreur: "Message invalide." };
+    const message = valeur.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+    if (message.length > 1000) return { erreur: "Message trop long (1 000 caractères au maximum)." };
+    return { message };
+}
+
+// ⬇️ Télécharger le PDF (sans e-mail)
+app.post('/api/pdf', verifierToken, limiteTelechargementPdf, async (req, res, next) => {
+    try {
+        const { erreur, texte, modele, titre } = lireDemandePdf(req.body);
+        if (erreur) return res.status(400).json({ success: false, error: erreur });
+        const pdf = await genererPdf({ texte, titre, modele });
+        const nom = nomFichierPdf(titre);
+        const nomAscii = nom.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/["\\]/g, '') || 'document.pdf';
+        res.set({
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `attachment; filename="${nomAscii}"; filename*=UTF-8''${encodeURIComponent(nom)}`,
+            'Cache-Control': 'no-store'
+        }).send(pdf);
+    } catch (error) {
+        next(error);
+    }
+});
 
 app.post('/envoyer-pdf', verifierToken, limitePdf, async (req, res, next) => {
     try {
         if (!EMAIL_CONFIGURE) {
-            return res.status(503).json({ success: false, error: "L'envoi d'e-mails n'est pas configuré sur ce serveur." });
+            return res.status(503).json({ success: false, error: "L'envoi d'e-mails n'est pas configuré sur ce serveur. Vous pouvez télécharger le PDF." });
         }
 
         const { emails, erreur } = analyserDestinataires(req.body?.emailDestinataire);
         if (erreur) return res.status(400).json({ success: false, error: erreur });
 
-        const erreurTexte = validerTexte(req.body?.texteAAfficher);
-        if (erreurTexte) return res.status(400).json({ success: false, error: erreurTexte });
-
-        const modele = MODELES_PDF.includes(req.body?.modePdf) ? req.body.modePdf : 'classique';
-        const titre = nettoyerTitre(req.body?.titreSource, 'Analyse Gemini');
+        const demande = lireDemandePdf(req.body);
+        if (demande.erreur) return res.status(400).json({ success: false, error: demande.erreur });
+        const { message, erreur: erreurMessage } = lireMessagePdf(req.body?.message);
+        if (erreurMessage) return res.status(400).json({ success: false, error: erreurMessage });
+        const { texte, modele, titre } = demande;
 
         // Plafond global compté par destinataire
         const annulerQuota = await reserverQuota('emailsPdf', emails.length);
         if (!annulerQuota) return plafondAtteint(res, "d'envois d'e-mails");
 
         try {
-            const pdfBuffer = await genererPdf({ texte: req.body.texteAAfficher, titre, modele });
+            const pdfBuffer = await genererPdf({ texte, titre, modele });
+            // L'adresse de l'expéditeur a été confirmée à l'inscription : on peut l'afficher.
+            const corps = [
+                'Bonjour,',
+                '',
+                `${req.user.email} vous envoie « ${titre} » en PDF (pièce jointe).`,
+                ...(message ? ['', `Son message :`, message] : []),
+                '',
+                'Ce document a été créé avec Gemini Audio.'
+            ].join('\n');
             await envoyerEmail({
                 destinataires: emails,
-                sujet: `Compte-rendu (${modele}) : ${titre}`,
-                // L'adresse de l'expéditeur a été confirmée à l'inscription : on peut l'afficher.
-                texte: `Bonjour,\n\n${req.user.email} vous a envoyé un compte-rendu PDF généré par l'application Gemini Audio.\n\nCordialement,`,
-                piecesJointes: [{ name: `compte-rendu-${modele}.pdf`, content: pdfBuffer.toString('base64') }]
+                sujet: `${titre} (PDF)`,
+                texte: corps,
+                piecesJointes: [{ name: nomFichierPdf(titre), content: pdfBuffer.toString('base64') }]
             });
         } catch (erreurEnvoi) {
             await annulerQuota();
@@ -1437,7 +1421,7 @@ app.post('/envoyer-pdf', verifierToken, limitePdf, async (req, res, next) => {
             return res.status(502).json({ success: false, error: "Erreur lors de l'envoi de l'e-mail." });
         }
 
-        res.json({ success: true, message: `PDF envoyé à ${emails.length} destinataire(s) !` });
+        res.json({ success: true, message: emails.length > 1 ? `PDF envoyé à ${emails.length} destinataires.` : `PDF envoyé à ${emails[0]}.` });
     } catch (error) {
         next(error);
     }
