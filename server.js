@@ -1226,16 +1226,22 @@ app.get('/historique/:id', verifierToken, async (req, res, next) => {
 app.patch('/historique/:id', verifierToken, async (req, res, next) => {
     try {
         if (!idValide(req.params.id)) return res.status(400).json({ success: false, error: "Identifiant invalide." });
-        const erreurTexte = validerTexte(req.body?.texte);
-        if (erreurTexte) return res.status(400).json({ success: false, error: erreurTexte });
+        const modifieTexte = req.body?.texte !== undefined;
+        const modifieTitre = req.body?.titre !== undefined;
+        if (!modifieTexte && !modifieTitre) return res.status(400).json({ success: false, error: "Rien à modifier." });
 
-        const maj = { texte: req.body.texte };
-        if (req.body?.titre !== undefined) maj.titre = nettoyerTitre(req.body.titre);
+        const maj = {};
+        if (modifieTexte) {
+            const erreurTexte = validerTexte(req.body.texte);
+            if (erreurTexte) return res.status(400).json({ success: false, error: erreurTexte });
+            maj.texte = req.body.texte;
+        }
+        if (modifieTitre) maj.titre = nettoyerTitre(req.body.titre);
 
-        // Un audio seul n'a pas de texte à modifier : il faut d'abord l'analyser.
-        const resultat = await Transcription.findOneAndUpdate(
-            { _id: req.params.id, userId: req.user.id, mode: { $ne: MODE_AUDIO_SEUL } }, maj, { returnDocument: 'after' }
-        ).lean();
+        // Un audio seul n'a pas de texte à modifier (il faut d'abord l'analyser), mais il peut être renommé.
+        const filtre = { _id: req.params.id, userId: req.user.id };
+        if (modifieTexte) filtre.mode = { $ne: MODE_AUDIO_SEUL };
+        const resultat = await Transcription.findOneAndUpdate(filtre, maj, { returnDocument: 'after' }).lean();
         if (!resultat) return res.status(404).json({ success: false, error: "Transcription introuvable." });
 
         res.json({ success: true, transcription: formaterTranscription(resultat) });
