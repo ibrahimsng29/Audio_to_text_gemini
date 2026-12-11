@@ -18,6 +18,7 @@ let urlAudioActuelle = null;    // URL blob: à libérer
 let requeteEnCours = null;      // envoi ou analyse en cours (objet avec abort())
 let modeChoisi = 'resume';
 let filtreBibliotheque = 'documents';   // 'documents' ou 'audios'
+let filtreFormat = null;                // format choisi dans l'onglet Documents (null : tous)
 let minuterieSauvegarde = null; // sauvegarde automatique en attente
 let fileSauvegardes = Promise.resolve();
 const DELAI_SAUVEGARDE_AUTO = 1200;    // ms après la dernière frappe
@@ -339,6 +340,7 @@ function reinitialiserEspaceTravail() {
     reinitialiserBoutonEnregistrer();
     historiqueTranscriptions = [];
     historiqueEncorePlus = false;
+    filtreFormat = null;
     choisirFiltreBibliotheque('documents');
     $('inputRechercheMobile').value = '';
     $('inputEmail').value = '';
@@ -383,6 +385,7 @@ function demanderDeconnexion() {
 
 function seDeconnecter() {
     sauvegarderMaintenant();   // dernières modifications, avec le jeton encore valide
+    validerSuppressionEnAttente();
     localStorage.removeItem('gemini_token');
     localStorage.removeItem('gemini_email');
     reinitialiserEspaceTravail();
@@ -2220,11 +2223,58 @@ function groupeDate(date) {
     return "Plus ancien";
 }
 
-async function supprimerTranscription(item) {
-    if (!confirm(`Supprimer « ${item.titre} »${item.aAudio && !estAudioSeul(item) ? ' et son audio' : ''} ? Cette action est définitive.`)) return;
+// ---------- Suppression avec « Annuler » ----------
+// L'élément disparaît tout de suite, mais la suppression n'est envoyée au serveur qu'après
+// quelques secondes : d'ici là, « Annuler » (ou Ctrl+Z) le remet en place.
+const DELAI_ANNULATION = 6000;
+let suppressionEnAttente = null;   // { item, minuterie }
+
+function supprimerTranscription(item) {
+    // Une analyse en cours est arrêtée par la suppression : on demande confirmation et on supprime tout de suite.
+    if (item.statut === STATUT_EN_COURS) {
+        if (!confirm(`Supprimer « ${item.titre} » ? Son analyse en cours sera arrêtée. Cette action est définitive.`)) return;
+        return envoyerSuppression(item);
+    }
+    validerSuppressionEnAttente();   // une seule suppression en attente à la fois
+    historiqueTranscriptions = historiqueTranscriptions.filter(i => i.id !== item.id);
+    if (idActuel === item.id) viderDocument(); else mettreAJourAffichageHistorique();
+    suppressionEnAttente = { item, minuterie: setTimeout(validerSuppressionEnAttente, DELAI_ANNULATION) };
+    afficherAnnonceSuppression(item);
+}
+
+/** Envoie la suppression en attente (délai écoulé, autre suppression, déconnexion ou fermeture de l'onglet). */
+function validerSuppressionEnAttente({ fermeture = false } = {}) {
+    if (!suppressionEnAttente) return;
+    const { item, minuterie } = suppressionEnAttente;
+    suppressionEnAttente = null;
+    clearTimeout(minuterie);
+    masquerAnnonce();
+    envoyerSuppression(item, { fermeture });
+}
+
+function annulerSuppression() {
+    if (!suppressionEnAttente) return;
+    const { item, minuterie } = suppressionEnAttente;
+    suppressionEnAttente = null;
+    clearTimeout(minuterie);
+    masquerAnnonce();
+    restaurerElement(item);
+    // Le focus revient sur l'élément restauré, s'il est visible avec le filtre actuel.
+    document.querySelector(`.historique-element[data-id="${CSS.escape(item.id)}"] .historique-ouvrir`)?.focus({ preventScroll: true });
+}
+
+function restaurerElement(item) {
+    if (!historiqueTranscriptions.some(i => i.id === item.id)) {
+        historiqueTranscriptions.push(item);
+        historiqueTranscriptions.sort((x, y) => new Date(y.date) - new Date(x.date));
+    }
+    mettreAJourAffichageHistorique();
+}
+
+async function envoyerSuppression(item, { fermeture = false } = {}) {
     try {
-        const data = await appelApi(`/historique/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
-        if (!data.success) return alert(data.error || "Suppression impossible.");
+        const data = await appelApi(`/historique/${encodeURIComponent(item.id)}`, { method: 'DELETE', keepalive: fermeture });
+        if (!data.success) throw new Error(data.error || "Suppression impossible.");
         if (requeteEnCours?.suivi && requeteEnCours.id === item.id) {   // son analyse est arrêtée par le serveur
             requeteEnCours.arreter();
             requeteEnCours = null;
@@ -2238,7 +2288,31 @@ async function supprimerTranscription(item) {
         else mettreAJourAffichageHistorique();
     } catch (err) {
         console.error("Erreur suppression :", err);
+        if (fermeture || !token()) return;   // page fermée ou session terminée : rien à remettre à l'écran
+        restaurerElement(item);
+        alert(`« ${item.titre} » n'a pas pu être supprimé : ${err.message || 'vérifiez votre connexion.'}`);
     }
+}
+
+let minuterieAnnonce = null;
+function afficherAnnonceSuppression(item) {
+    const annonce = $('annonce');
+    const titre = item.titre.length > 40 ? `${item.titre.slice(0, 39)}…` : item.titre;
+    $('annonceTexte').textContent = `« ${titre} » supprimé`;
+    annonce.hidden = false;
+    // Relance la barre de temps restant
+    annonce.classList.remove('visible');
+    void annonce.offsetWidth;
+    annonce.style.setProperty('--duree', `${DELAI_ANNULATION}ms`);
+    annonce.classList.add('visible');
+    clearTimeout(minuterieAnnonce);
+}
+
+function masquerAnnonce() {
+    const annonce = $('annonce');
+    annonce.classList.remove('visible');
+    clearTimeout(minuterieAnnonce);
+    minuterieAnnonce = setTimeout(() => { annonce.hidden = true; }, 200);
 }
 
 function ouvrirDepuisHistorique(item) {
@@ -2475,7 +2549,9 @@ function mettreAJourAffichageHistorique() {
     // Documents : tout ce qui a un texte. Audios : tous les audios sauvegardés, analysés ou non.
     const estDocument = (item) => !estAudioSeul(item);
     const garder = voirAudios ? (item) => item.aAudio : estDocument;
-    const filtres = historiqueTranscriptions.filter(item => garder(item) && correspond(item));
+    const trouves = historiqueTranscriptions.filter(item => garder(item) && correspond(item));
+    afficherFiltresFormat(voirAudios ? [] : historiqueTranscriptions.filter(estDocument), trouves);
+    const filtres = voirAudios || !filtreFormat ? trouves : trouves.filter(item => modeAffiche(item) === filtreFormat);
 
     const compte = (liste) => {
         const n = terme ? liste.filter(correspond).length : liste.length;
@@ -2508,7 +2584,8 @@ function mettreAJourAffichageHistorique() {
     if (filtres.length === 0) {
         vide.replaceChildren(
             element('span', 'historique-vide-icone'),
-            element('span', 'historique-vide-texte', terme ? `Aucun résultat pour « ${brut} »`
+            element('span', 'historique-vide-texte', terme && filtreFormat && !voirAudios ? `Aucun document « ${LIBELLES_COURTS[filtreFormat]} » pour « ${brut} »`
+                : terme ? `Aucun résultat pour « ${brut} »`
                 : voirAudios ? "Aucun audio pour l'instant. Chaque enregistrement est sauvegardé ici automatiquement."
                 : "Aucun document pour l'instant. Enregistrez ou importez un audio pour commencer.")
         );
@@ -2570,6 +2647,41 @@ function mettreAJourAffichageHistorique() {
         ligne.append(ouvrir, plus);
         liste.appendChild(ligne);
     });
+}
+
+// ---------- Filtre par format (onglet Documents) ----------
+const ORDRE_FORMATS = ['resume', 'cours', 'reunion', 'bullet', 'todo', 'brut'];
+const LIBELLES_COURTS = { resume: 'Résumé', cours: 'Cours', reunion: 'Réunion', bullet: 'Puces', todo: 'Tâches', brut: 'Brute' };
+
+/** Pastilles « Tous · Résumé 3 · Réunion 2… », affichées dès que deux formats existent. */
+function afficherFiltresFormat(documents, trouves) {
+    const zone = $('filtresFormat');
+    const presents = ORDRE_FORMATS.filter(m => documents.some(i => modeAffiche(i) === m));
+    if (filtreFormat && !presents.includes(filtreFormat)) filtreFormat = null;   // plus aucun document de ce format
+    zone.hidden = presents.length < 2;
+    if (zone.hidden) { zone.replaceChildren(); return; }
+
+    const pastille = (mode, libelle, nombre) => {
+        const b = element('button', 'filtre-format' + (mode ? ` mode-${mode}` : ''));
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(filtreFormat === mode));
+        if (mode) b.appendChild(element('span', 'filtre-format-point'));
+        b.appendChild(document.createTextNode(libelle));
+        b.appendChild(element('span', 'filtre-format-compte', String(nombre)));
+        b.addEventListener('click', () => {
+            filtreFormat = filtreFormat === mode ? null : mode;
+            mettreAJourAffichageHistorique();
+            $('filtresFormat').querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+        });
+        return b;
+    };
+    const docsTrouves = trouves.filter(i => !estAudioSeul(i));
+    const defilement = zone.scrollLeft;
+    zone.replaceChildren(
+        pastille(null, 'Tous', docsTrouves.length),
+        ...presents.map(m => pastille(m, LIBELLES_COURTS[m], docsTrouves.filter(i => modeAffiche(i) === m).length))
+    );
+    zone.scrollLeft = defilement;
 }
 
 /** Raccourcis sous l'orbe vers les trois derniers enregistrements. */
@@ -2684,6 +2796,11 @@ function brancherEvenements() {
             $('inputRechercheMobile').select();
             return;
         }
+        // Ctrl+Z (ou ⌘Z) juste après une suppression : on la reprend.
+        if (suppressionEnAttente && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !saisie) {
+            e.preventDefault();
+            return annulerSuppression();
+        }
         if (e.key !== 'Escape') return;
         if (menuHistorique) return fermerMenuHistorique({ rendreFocus: true });
         fermerMenuCompte();
@@ -2742,7 +2859,10 @@ function brancherEvenements() {
         });
     }
     // Onglet fermé ou mis en arrière-plan : on envoie la sauvegarde en attente
-    window.addEventListener('pagehide', () => sauvegarderMaintenant({ fermeture: true }));
+    window.addEventListener('pagehide', () => {
+        sauvegarderMaintenant({ fermeture: true });
+        validerSuppressionEnAttente({ fermeture: true });
+    });
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') sauvegarderMaintenant({ fermeture: true });
         else if (mediaRecorder?.state === 'recording') garderEcranAllume();   // le verrou saute quand l'onglet est masqué
@@ -2792,6 +2912,7 @@ function brancherEvenements() {
     $('inputRechercheMobile').addEventListener('input', mettreAJourAffichageHistorique);
     $('btnChargerPlus').addEventListener('click', () => chargerHistoriqueDepuisBDD(true));
     $('btnChercherPlusLoin').addEventListener('click', chercherPlusLoin);
+    $('btnAnnulerSuppression').addEventListener('click', annulerSuppression);
     document.querySelectorAll('#filtresBibliotheque .onglet').forEach(o => {
         o.addEventListener('click', () => choisirFiltreBibliotheque(o.dataset.filtre));
     });

@@ -202,6 +202,7 @@
                     <button type="button" class="onglet" data-filtre="documents" aria-pressed="true">Documents <span class="onglet-compte"></span></button>
                     <button type="button" class="onglet" data-filtre="audios" aria-pressed="false">Audios <span class="onglet-compte"></span></button>
                 </div>
+                <div id="filtresFormat" class="filtres-format" role="group" aria-label="Filtrer par format" hidden></div>
                 <div id="resultatsRecherche" class="resultats-recherche" hidden>
                     <span id="resultatsRechercheTexte" role="status" aria-live="polite"></span>
                     <button id="btnChercherPlusLoin" type="button" class="resultats-plus" hidden>Chercher aussi dans les plus anciens</button>
@@ -523,6 +524,11 @@
                 <span class="nav-item-libelle">Compte</span>
             </button>
         </nav>
+        <div id="annonce" class="annonce" role="status" aria-live="polite" hidden>
+            <span id="annonceTexte" class="annonce-texte"></span>
+            <button id="btnAnnulerSuppression" type="button" class="annonce-action">Annuler</button>
+            <span class="annonce-temps" aria-hidden="true"></span>
+        </div>
     </div>
 </body>
 </html>
