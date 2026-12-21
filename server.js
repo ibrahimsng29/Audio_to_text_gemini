@@ -175,8 +175,14 @@ async function nettoyerAuDemarrage() {
     }
 
     try {
-        const { dataSize = 0, indexSize = 0 } = await mongoose.connection.db.stats();
-        console.log(`💾 Base MongoDB : ${formaterTaille(dataSize + indexSize)} utilisés (données ${formaterTaille(dataSize)}, index ${formaterTaille(indexSize)}).`);
+        const m = await mesurerEspaceBase();
+        console.log(`💾 Base « ${mongoose.connection.db.databaseName} » : ${formaterTaille(m.base)} comptés ` +
+            `(données ${formaterTaille(m.dataSize)}, sur disque ${formaterTaille(m.storageSize)}, index ${formaterTaille(m.indexSize)}).`);
+        if (m.cluster !== null) {
+            const detail = m.bases.map(b => `${b.nom} ${formaterTaille(b.taille)}`).join(', ');
+            console.log(`💾 Bases du cluster visibles par l'application (le quota d'Atlas porte sur tout le cluster) : ${formaterTaille(m.cluster)} sur disque${detail ? ` : ${detail}` : ''}.`);
+        }
+        console.log(`💾 Plafond du site : ${formaterTaille(Math.max(m.base, m.cluster || 0))} sur ${formaterTaille(STOCKAGE_MAX_TOTAL)}.`);
     } catch { /* statistiques facultatives */ }
 }
 
@@ -323,14 +329,36 @@ async function espaceUtilise(userId = null) {
     return resultat?.total || 0;
 }
 
+// Bases internes de MongoDB, hors quota d'Atlas.
+const BASES_SYSTEME = new Set(['admin', 'local', 'config']);
+
 /**
- * Espace occupé par toute la base (données + index), tel qu'Atlas le compte pour son quota.
- * Il dépasse la somme des audios : transcriptions, comptes, index, morceaux d'envois interrompus…
+ * Mesure l'espace occupé, en restant prudent face au quota d'Atlas :
+ * - base : la plus grande des tailles des données (non compressées) et sur disque (place libérée par des
+ *   suppressions mais pas encore rendue comprise), plus les index ;
+ * - cluster : place sur disque de toutes les bases du cluster, car le quota d'Atlas porte sur le cluster
+ *   entier (une autre application peut partager le même). null si l'utilisateur MongoDB ne peut pas lister les bases.
  */
+async function mesurerEspaceBase() {
+    const db = mongoose.connection.db;
+    const { dataSize = 0, storageSize = 0, indexSize = 0 } = await db.stats();
+    const mesure = { dataSize, storageSize, indexSize, base: Math.max(dataSize, storageSize) + indexSize, cluster: null, bases: [] };
+    try {
+        const { databases = [] } = await db.admin().listDatabases();
+        mesure.bases = databases
+            .filter(b => !BASES_SYSTEME.has(b.name))
+            .map(b => ({ nom: b.name, taille: b.sizeOnDisk || 0 }))
+            .sort((a, b) => b.taille - a.taille);
+        mesure.cluster = mesure.bases.reduce((total, b) => total + b.taille, 0);
+    } catch { /* droits insuffisants : seule la base de l'application est mesurée */ }
+    return mesure;
+}
+
+/** Espace compté pour le plafond du site (QUOTA_STOCKAGE_TOTAL_MO), en octets. 0 si la mesure échoue. */
 async function espaceBase() {
     try {
-        const { dataSize = 0, indexSize = 0 } = await mongoose.connection.db.stats();
-        return dataSize + indexSize;
+        const { base, cluster } = await mesurerEspaceBase();
+        return Math.max(base, cluster || 0);
     } catch {
         return 0;
     }
