@@ -40,7 +40,7 @@ L'application est servie sur http://localhost:3000.
 | `QUOTA_JOUR_ANALYSES` | non | Analyses par jour pour tout le site (défaut `200`). |
 | `QUOTA_JOUR_TRADUCTIONS` | non | Traductions par jour pour tout le site (défaut `300`). |
 | `QUOTA_JOUR_EMAILS_PDF` | non | Destinataires de PDF par jour pour tout le site (défaut `150`). |
-| `QUOTA_JOUR_EMAILS_COMPTE` | non | E-mails de confirmation par jour (défaut `100`). Avec le précédent : 250, sous la limite de 300/jour de l'offre gratuite de Brevo. |
+| `QUOTA_JOUR_EMAILS_COMPTE` | non | E-mails de confirmation et de réinitialisation du mot de passe par jour (défaut `100`). Avec le précédent : 250, sous la limite de 300/jour de l'offre gratuite de Brevo. |
 | `QUOTA_STOCKAGE_UTILISATEUR_MO` | non | Espace audio par utilisateur, en Mo (défaut `5120`, soit 5 Go). |
 | `QUOTA_STOCKAGE_TOTAL_MO` | non | Espace audio pour tout le site, en Mo (défaut `400`, pour rester sous les 512 Mo d'Atlas gratuit). Tant qu'il est inférieur au quota par utilisateur, c'est lui qui est atteint en premier : relevez-le si votre base MongoDB est plus grande. |
 | `TAILLE_MAX_FICHIER_MO` | non | Taille maximale d'un fichier audio, en Mo (défaut `500`, `2000` au plus : limite de l'API Files de Gemini). |
@@ -121,6 +121,12 @@ Protections :
 - **Confirmation de l'adresse e-mail** : à l'inscription, un lien (valable 24 h) est envoyé. Tant qu'il n'est pas
   cliqué, la connexion est refusée et l'écran de connexion propose de renvoyer l'e-mail. Les comptes créés avant
   cette fonctionnalité doivent aussi confirmer leur adresse une fois.
+- **Mot de passe oublié** : sur l'écran de connexion, le lien « Mot de passe oublié ? » envoie un e-mail (même
+  réponse que l'adresse ait un compte ou non, au plus un e-mail toutes les 2 minutes par compte). Le lien est valable
+  1 h et ne sert qu'une fois ; le jeton est placé dans le fragment (`/#reinitialisation=…`), donc jamais envoyé aux
+  serveurs ni dans le Referer, et seule son empreinte est stockée. Changer le mot de passe confirme aussi l'adresse,
+  déconnecte toutes les sessions ouvertes (y compris sur les autres appareils) et envoie un e-mail d'avertissement.
+  Ces e-mails sont comptés dans `QUOTA_JOUR_EMAILS_COMPTE`.
 - **Plafonds globaux par jour** (pour tout le site, remis à zéro à minuit UTC) : ils protègent la facture Gemini et
   le compte Brevo même si quelqu'un crée de nombreux comptes. Une analyse ou un envoi qui échoue n'est pas décompté.
 - **Quota de stockage** : quand l'espace d'un utilisateur (ou du site) est plein, la transcription est enregistrée
@@ -154,6 +160,8 @@ npm test
 | POST | `/api/login` | Connexion, renvoie un jeton valable 24 h (403 `EMAIL_NON_VERIFIE` si l'adresse n'est pas confirmée). |
 | GET | `/api/verifier-email?jeton=…` | Lien reçu par e-mail ; redirige vers `/?verification=ok`, `expiree` ou `invalide`. |
 | POST | `/api/renvoyer-verification` | `email` ; renvoie le lien (au plus une fois toutes les 2 minutes). |
+| POST | `/api/mot-de-passe-oublie` | `email` ; envoie le lien de réinitialisation (valable 1 h). Réponse identique que le compte existe ou non. |
+| POST | `/api/reinitialiser-mot-de-passe` | `jeton`, `password` ; change le mot de passe et déconnecte toutes les sessions (400 `LIEN_INVALIDE` si le lien est expiré ou déjà utilisé). |
 | GET | `/api/config` | Options proposées : connexion Google (`google`) et envoi d'e-mails (`email`), vrai ou faux. |
 | GET | `/api/auth/google` | Redirige vers Google ; au retour (`/api/auth/google/callback`), remet un code à usage unique (`/#connexion=…`) ou redirige vers `/?google=erreur`, `annule`, `email`, `conflit`, `liaison`. |
 | POST | `/api/auth/google/session` | Échange le code à usage unique (`{ code }`) contre la session (`token`, `email`). |

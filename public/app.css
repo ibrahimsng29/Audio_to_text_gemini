@@ -233,6 +233,8 @@ a.btn { text-decoration: none; }
 .message-auth.succes { background: rgba(94, 227, 168, 0.1); border-color: rgba(94, 227, 168, 0.25); }
 .message-auth.alerte { background: rgba(255, 201, 138, 0.1); border-color: rgba(255, 201, 138, 0.25); }
 .auth-bascule { margin: 0; color: var(--discret); font-size: 13px; text-align: center; }
+.auth-oubli { align-self: flex-end; margin-top: -4px; font-size: 13px; font-weight: 500; }
+.auth-carte[data-mode="oubli"] #auth-google, .auth-carte[data-mode="reinitialisation"] #auth-google { display: none; }
 .auth-confiance {
     margin: 0; padding-top: 14px; border-top: 1px solid var(--bord);
     display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--discret); font-size: 12px;

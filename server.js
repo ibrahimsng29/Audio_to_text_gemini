@@ -87,6 +87,7 @@ const STOCKAGE_MAX_UTILISATEUR = entierEnv(process.env.QUOTA_STOCKAGE_UTILISATEU
 const STOCKAGE_MAX_TOTAL = entierEnv(process.env.QUOTA_STOCKAGE_TOTAL_MO, 400) * MO;
 const DUREE_VALIDITE_LIEN = 24 * 60 * 60 * 1000;       // lien de vérification : 24 h
 const DELAI_RENVOI_EMAIL = 2 * 60 * 1000;              // 1 e-mail de vérification / 2 min / compte
+const DUREE_VALIDITE_REINITIALISATION = 60 * 60 * 1000; // lien « mot de passe oublié » : 1 h
 
 // Modèles Gemini du plan gratuit, par ordre de priorité (chacun a son propre quota).
 // Réglables avec GEMINI_MODELES_TRANSCRIPTION, GEMINI_MODELES_RENFORT et GEMINI_MODELES_FUSION
@@ -165,6 +166,12 @@ const userSchema = new mongoose.Schema({
     jetonVerificationExpire: Date,
     verificationEnvoyeeLe: Date,
     googleId: { type: String, index: true, sparse: true }, // identifiant du compte Google, s'il a servi à se connecter
+    // Mot de passe oublié : empreinte SHA-256 du jeton du lien (jamais le jeton lui-même), valable 1 h.
+    jetonReinitialisation: { type: String, index: true, sparse: true },
+    jetonReinitialisationExpire: Date,
+    reinitialisationEnvoyeeLe: Date,
+    // Augmentée à chaque changement de mot de passe : les sessions ouvertes avant sont refusées.
+    versionSession: { type: Number, default: 0 },
     dateCreation: { type: Date, default: Date.now }
 });
 const User = mongoose.model('User', userSchema);
@@ -306,7 +313,7 @@ const orchestrateur = creerOrchestrateur({ ai, roles: MODELES_GEMINI });
 // ==========================================
 // 🛡️ AUTHENTIFICATION ET LIMITES DE REQUÊTES
 // ==========================================
-const verifierToken = (req, res, next) => {
+const verifierToken = async (req, res, next) => {
     const authHeader = req.header('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
         return res.status(401).json({ success: false, error: "Accès refusé. Veuillez vous connecter." });
@@ -316,10 +323,20 @@ const verifierToken = (req, res, next) => {
         // Les jetons émis avant la vérification des e-mails n'ont pas ce marqueur :
         // l'utilisateur doit se reconnecter (et donc avoir confirmé son adresse).
         if (req.user.ev !== true) throw new Error('Jeton sans vérification e-mail');
-        next();
     } catch {
-        res.status(401).json({ success: false, error: "Session invalide ou expirée." });
+        return res.status(401).json({ success: false, error: "Session invalide ou expirée." });
     }
+    try {
+        // Après un changement de mot de passe, les sessions ouvertes avant (sur un autre appareil,
+        // ou par quelqu'un qui connaissait l'ancien mot de passe) sont refusées.
+        const compte = await User.findById(req.user.id).select('versionSession').lean();
+        if (!compte || (compte.versionSession || 0) !== (req.user.sv || 0)) {
+            return res.status(401).json({ success: false, error: "Session expirée. Veuillez vous reconnecter." });
+        }
+    } catch (error) {
+        return next(error);
+    }
+    next();
 };
 
 const limiteur = (fenetreMinutes, max, message, parUtilisateur = false) => rateLimit({
@@ -484,7 +501,7 @@ app.post('/api/renvoyer-verification', limiteAuth, async (req, res, next) => {
 });
 
 const creerSession = (user) =>
-    jwt.sign({ id: user._id, email: user.email, ev: true }, JWT_SECRET, { expiresIn: '24h', algorithm: 'HS256' });
+    jwt.sign({ id: user._id, email: user.email, ev: true, sv: user.versionSession || 0 }, JWT_SECRET, { expiresIn: '24h', algorithm: 'HS256' });
 
 // Empreinte bcrypt factice : la connexion prend le même temps que le compte existe ou non.
 const EMPREINTE_FACTICE = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 12);
@@ -509,6 +526,89 @@ app.post('/api/login', limiteAuth, async (req, res, next) => {
         }
 
         res.json({ success: true, token: creerSession(user), email: user.email, message: "Connexion réussie !" });
+    } catch (error) {
+        next(error);
+    }
+});
+
+// ==========================================
+// 🔁 MOT DE PASSE OUBLIÉ
+// ==========================================
+// 1. /api/mot-de-passe-oublie envoie un lien valable 1 h ; 2. le lien ouvre la page avec le jeton dans
+// le fragment (#reinitialisation=…), jamais envoyé aux serveurs ni dans le Referer ;
+// 3. la page envoie le jeton et le nouveau mot de passe à /api/reinitialiser-mot-de-passe.
+const MESSAGE_OUBLI = "Si un compte existe pour cette adresse, un e-mail vient de vous être envoyé. Cliquez sur le lien qu'il contient (valable 1 heure) pour choisir un nouveau mot de passe.";
+
+app.post('/api/mot-de-passe-oublie', limiteAuth, async (req, res, next) => {
+    try {
+        const email = normaliserEmail(req.body?.email);
+        if (!email) return res.status(400).json({ success: false, error: "Adresse e-mail invalide." });
+
+        // Toujours la même réponse : on ne révèle pas quelles adresses ont un compte.
+        const user = await User.findOne({ email });
+        const dernier = user?.reinitialisationEnvoyeeLe?.getTime() || 0;
+        if (!user || Date.now() - dernier < DELAI_RENVOI_EMAIL) return res.json({ success: true, message: MESSAGE_OUBLI });
+
+        const annuler = await reserverQuota('emailsCompte');
+        if (!annuler) return plafondAtteint(res, "d'e-mails de réinitialisation");
+
+        const jeton = crypto.randomBytes(32).toString('hex');
+        user.jetonReinitialisation = await hacherJeton(jeton);
+        user.jetonReinitialisationExpire = new Date(Date.now() + DUREE_VALIDITE_REINITIALISATION);
+        user.reinitialisationEnvoyeeLe = new Date();
+        await user.save();
+
+        const lien = `${URL_PUBLIQUE}/#reinitialisation=${jeton}`;
+        try {
+            await envoyerEmail({
+                destinataires: [user.email],
+                sujet: "Réinitialisez votre mot de passe – Gemini Audio",
+                texte: `Bonjour,\n\nPour choisir un nouveau mot de passe pour votre compte Gemini Audio, ouvrez ce lien (valable 1 heure, utilisable une seule fois) :\n${lien}\n\nSi vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe actuel reste valable.`,
+                html: `<p>Bonjour,</p><p>Pour choisir un nouveau mot de passe pour votre compte <strong>Gemini Audio</strong>, cliquez sur le bouton ci-dessous (lien valable 1&nbsp;heure, utilisable une seule fois) :</p>` +
+                    `<p><a href="${lien}" style="display:inline-block;background:#4f46e5;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:bold">Choisir un nouveau mot de passe</a></p>` +
+                    `<p style="color:#64748b;font-size:13px">Ou copiez ce lien : ${lien}</p>` +
+                    `<p style="color:#64748b;font-size:13px">Si vous n'avez rien demandé, ignorez cet e-mail : votre mot de passe actuel reste valable.</p>`
+            });
+        } catch (erreur) {
+            await annuler();
+            throw erreur;
+        }
+        res.json({ success: true, message: MESSAGE_OUBLI });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.post('/api/reinitialiser-mot-de-passe', limiteAuth, async (req, res, next) => {
+    try {
+        const jeton = typeof req.body?.jeton === 'string' && /^[0-9a-f]{64}$/.test(req.body.jeton) ? req.body.jeton : null;
+        const refus = () => res.status(400).json({ success: false, code: 'LIEN_INVALIDE', error: "Ce lien est invalide, déjà utilisé ou expiré. Demandez-en un nouveau." });
+        if (!jeton) return refus();
+        const erreurMdp = validerMotDePasse(req.body?.password);
+        if (erreurMdp) return res.status(400).json({ success: false, error: erreurMdp });
+
+        const empreinte = await bcrypt.hash(req.body.password, 12);
+        // Une seule opération : le lien est consommé, il ne peut pas servir deux fois.
+        const user = await User.findOneAndUpdate(
+            { jetonReinitialisation: await hacherJeton(jeton), jetonReinitialisationExpire: { $gt: new Date() } },
+            {
+                $set: { password: empreinte, emailVerifie: true }, // le lien prouve que l'adresse appartient bien à l'utilisateur
+                $unset: { jetonReinitialisation: 1, jetonReinitialisationExpire: 1, jetonVerification: 1, jetonVerificationExpire: 1 },
+                $inc: { versionSession: 1 }                         // déconnecte les autres sessions
+            },
+            { returnDocument: 'after' }
+        );
+        if (!user) return refus();
+
+        // Avis au titulaire (sans bloquer la réponse), dans la limite du plafond journalier.
+        reserverQuota('emailsCompte').then(annuler => annuler && envoyerEmail({
+            destinataires: [user.email],
+            sujet: "Votre mot de passe a été modifié – Gemini Audio",
+            texte: "Bonjour,\n\nLe mot de passe de votre compte Gemini Audio vient d'être modifié. Toutes les sessions ouvertes ont été déconnectées.\n\nSi vous n'êtes pas à l'origine de ce changement, utilisez « Mot de passe oublié » sur la page de connexion pour reprendre la main sur votre compte."
+        }).catch(erreur => { annuler(); console.error("Avis de changement de mot de passe non envoyé :", erreur.message); }))
+            .catch(() => {});
+
+        res.json({ success: true, email: user.email, message: "Mot de passe modifié. Vous pouvez maintenant vous connecter." });
     } catch (error) {
         next(error);
     }
