@@ -42,7 +42,7 @@ L'application est servie sur http://localhost:3000.
 | `QUOTA_JOUR_EMAILS_PDF` | non | Destinataires de PDF par jour pour tout le site (défaut `150`). |
 | `QUOTA_JOUR_EMAILS_COMPTE` | non | E-mails de confirmation et de réinitialisation du mot de passe par jour (défaut `100`). Avec le précédent : 250, sous la limite de 300/jour de l'offre gratuite de Brevo. |
 | `QUOTA_STOCKAGE_UTILISATEUR_MO` | non | Espace audio par utilisateur, en Mo (défaut `5120`, soit 5 Go). |
-| `QUOTA_STOCKAGE_TOTAL_MO` | non | Espace audio pour tout le site, en Mo (défaut `400`, pour rester sous les 512 Mo d'Atlas gratuit). Tant qu'il est inférieur au quota par utilisateur, c'est lui qui est atteint en premier : relevez-le si votre base MongoDB est plus grande. |
+| `QUOTA_STOCKAGE_TOTAL_MO` | non | Espace occupé au plus par la base (et les autres bases du cluster qu'elle voit), en Mo, au-delà duquel les audios ne sont plus sauvegardés (défaut `400`, pour rester sous les 512 Mo d'Atlas gratuit). Tant qu'il est inférieur au quota par utilisateur, c'est lui qui est atteint en premier : relevez-le si votre base MongoDB est plus grande. |
 | `TAILLE_MAX_FICHIER_MO` | non | Taille maximale d'un fichier audio, en Mo (défaut `500`, `2000` au plus : limite de l'API Files de Gemini). |
 | `GOOGLE_CLIENT_ID` | non | Identifiant client OAuth Google. Avec `GOOGLE_CLIENT_SECRET`, active le bouton « Continuer avec Google ». |
 | `GOOGLE_CLIENT_SECRET` | non | Secret du client OAuth Google. |
@@ -129,8 +129,11 @@ Protections :
   Ces e-mails sont comptés dans `QUOTA_JOUR_EMAILS_COMPTE`.
 - **Plafonds globaux par jour** (pour tout le site, remis à zéro à minuit UTC) : ils protègent la facture Gemini et
   le compte Brevo même si quelqu'un crée de nombreux comptes. Une analyse ou un envoi qui échoue n'est pas décompté.
-- **Base pleine** : le plafond du site (`QUOTA_STOCKAGE_TOTAL_MO`) est comparé à la taille réelle de la base
-  (données + index, comme Atlas la compte), pas seulement aux audios. Si Atlas bloque quand même les écritures
+- **Base pleine** : le plafond du site (`QUOTA_STOCKAGE_TOTAL_MO`) est comparé à l'espace réellement occupé,
+  pas seulement aux audios : la plus grande des tailles des données et sur disque (la place libérée par des
+  suppressions n'est pas toujours rendue tout de suite), plus les index. Comme le quota d'Atlas porte sur le cluster
+  entier, les autres bases du même cluster (une autre application, par exemple) sont comptées aussi, si l'utilisateur
+  MongoDB a le droit de les lister ; sinon, seule la base de l'application est mesurée. Si Atlas bloque quand même les écritures
   (quota dépassé), le serveur continue de démarrer et de servir le site : connexion, lecture et suppression des
   documents fonctionnent, les enregistrements reçoivent une erreur 507 explicite. Au démarrage, les morceaux d'audio
   laissés par des envois interrompus sont supprimés, et la taille de la base est affichée dans les journaux.
