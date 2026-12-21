@@ -136,9 +136,29 @@ app.use('/polices/unbounded', express.static(path.join(__dirname, 'node_modules/
 // ==========================================
 // 🗄️ BASE DE DONNÉES
 // ==========================================
-mongoose.connect(process.env.MONGO_URI)
-    .then(async () => {
-        console.log('✅ Connecté à MongoDB');
+/** Erreur d'Atlas quand la base dépasse son quota d'espace : les écritures sont bloquées, les lectures et suppressions non. */
+const estBasePleine = (err) => err?.code === 8000 && /space quota/i.test(err?.message || '');
+
+/** Remise en ordre au démarrage. Une erreur ici ne doit pas empêcher le site de fonctionner. */
+async function nettoyerAuDemarrage() {
+    // Morceaux d'audio sans fichier : restes d'envois interrompus (par exemple quand la base était pleine).
+    // GridFS n'écrit la fiche du fichier qu'à la fin : au démarrage, aucun envoi n'est en cours, ils sont donc inutiles.
+    try {
+        const db = mongoose.connection.db;
+        const idsMorceaux = await db.collection('audios.chunks').distinct('files_id');
+        if (idsMorceaux.length) {
+            const existants = new Set((await db.collection('audios.files').find({ _id: { $in: idsMorceaux } }, { projection: { _id: 1 } }).toArray()).map(f => String(f._id)));
+            const orphelins = idsMorceaux.filter(id => !existants.has(String(id)));
+            if (orphelins.length) {
+                const { deletedCount } = await db.collection('audios.chunks').deleteMany({ files_id: { $in: orphelins } });
+                console.log(`🧹 ${deletedCount} morceau(x) d'audio orphelin(s) supprimé(s) (${orphelins.length} envoi(s) interrompu(s)).`);
+            }
+        }
+    } catch (err) {
+        console.error("⚠️ Nettoyage des morceaux d'audio orphelins impossible :", err.message);
+    }
+
+    try {
         // Les analyses en cours avant un redémarrage sont perdues : on le signale (l'audio, lui, est gardé).
         const { modifiedCount } = await Transcription.updateMany(
             { statut: STATUT_EN_COURS },
@@ -150,9 +170,24 @@ mongoose.connect(process.env.MONGO_URI)
             { status: 'failed', etape: null, erreur: "Analyse interrompue par un redémarrage du serveur. Relancez-la depuis l'onglet « Audios ».", expireLe: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) }
         );
         if (taches.modifiedCount) console.log(`${taches.modifiedCount} tâche(s) marquée(s) comme interrompue(s).`);
+    } catch (err) {
+        console.error("⚠️ Remise en ordre des analyses interrompues impossible :", err.message);
+    }
+
+    try {
+        const { dataSize = 0, indexSize = 0 } = await mongoose.connection.db.stats();
+        console.log(`💾 Base MongoDB : ${formaterTaille(dataSize + indexSize)} utilisés (données ${formaterTaille(dataSize)}, index ${formaterTaille(indexSize)}).`);
+    } catch { /* statistiques facultatives */ }
+}
+
+mongoose.connect(process.env.MONGO_URI)
+    .then(() => {
+        console.log('✅ Connecté à MongoDB');
+        return nettoyerAuDemarrage();
     })
     .catch(err => {
-        console.error('❌ Erreur MongoDB :', err.message);
+        // Seule l'impossibilité de se connecter arrête le serveur.
+        console.error('❌ Connexion à MongoDB impossible :', err.message);
         process.exit(1);
     });
 
@@ -286,6 +321,19 @@ async function espaceUtilise(userId = null) {
         .aggregate([...filtre, { $group: { _id: null, total: { $sum: '$length' } } }])
         .toArray();
     return resultat?.total || 0;
+}
+
+/**
+ * Espace occupé par toute la base (données + index), tel qu'Atlas le compte pour son quota.
+ * Il dépasse la somme des audios : transcriptions, comptes, index, morceaux d'envois interrompus…
+ */
+async function espaceBase() {
+    try {
+        const { dataSize = 0, indexSize = 0 } = await mongoose.connection.db.stats();
+        return dataSize + indexSize;
+    } catch {
+        return 0;
+    }
 }
 
 // ==========================================
@@ -820,12 +868,13 @@ class ErreurClient extends Error {
 
 /** Message d'erreur si l'audio ne rentre pas dans l'espace de l'utilisateur ou du site, sinon null. */
 async function verifierEspaceDisponible(userId, taille) {
-    const [utiliseParMoi, utiliseTotal] = await Promise.all([espaceUtilise(userId), espaceUtilise()]);
+    const [utiliseParMoi, audiosTotal, base] = await Promise.all([espaceUtilise(userId), espaceUtilise(), espaceBase()]);
+    const utiliseTotal = Math.max(audiosTotal, base);
     if (utiliseParMoi + taille > STOCKAGE_MAX_UTILISATEUR) {
         return `votre espace est plein (${formaterTaille(utiliseParMoi)} sur ${formaterTaille(STOCKAGE_MAX_UTILISATEUR)}). Supprimez d'anciens enregistrements pour libérer de la place.`;
     }
     if (utiliseTotal + taille > STOCKAGE_MAX_TOTAL) {
-        console.warn(`⚠️ Stockage total des audios presque plein : ${formaterTaille(utiliseTotal)} sur ${formaterTaille(STOCKAGE_MAX_TOTAL)}.`);
+        console.warn(`⚠️ Stockage du site presque plein : ${formaterTaille(utiliseTotal)} sur ${formaterTaille(STOCKAGE_MAX_TOTAL)}.`);
         return "l'espace de stockage du site est plein.";
     }
     return null;
@@ -1551,6 +1600,10 @@ app.use((err, req, res, next) => {
     if (err.type === 'entity.too.large') return res.status(413).json({ success: false, error: "Requête trop volumineuse." });
     if (err.type === 'entity.parse.failed') return res.status(400).json({ success: false, error: "JSON invalide." });
 
+    if (estBasePleine(err)) {
+        console.error("🚨 Base MongoDB pleine (quota d'Atlas dépassé) : écritures bloquées.", err.message);
+        return res.status(507).json({ success: false, error: "L'espace de stockage du site est plein : impossible d'enregistrer pour le moment. Supprimez d'anciens audios ou réessayez plus tard." });
+    }
     console.error("Erreur serveur :", err);
     res.status(500).json({ success: false, error: "Erreur interne du serveur." });
 });

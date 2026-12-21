@@ -129,6 +129,11 @@ Protections :
   Ces e-mails sont comptés dans `QUOTA_JOUR_EMAILS_COMPTE`.
 - **Plafonds globaux par jour** (pour tout le site, remis à zéro à minuit UTC) : ils protègent la facture Gemini et
   le compte Brevo même si quelqu'un crée de nombreux comptes. Une analyse ou un envoi qui échoue n'est pas décompté.
+- **Base pleine** : le plafond du site (`QUOTA_STOCKAGE_TOTAL_MO`) est comparé à la taille réelle de la base
+  (données + index, comme Atlas la compte), pas seulement aux audios. Si Atlas bloque quand même les écritures
+  (quota dépassé), le serveur continue de démarrer et de servir le site : connexion, lecture et suppression des
+  documents fonctionnent, les enregistrements reçoivent une erreur 507 explicite. Au démarrage, les morceaux d'audio
+  laissés par des envois interrompus sont supprimés, et la taille de la base est affichée dans les journaux.
 - **Quota de stockage** : quand l'espace d'un utilisateur (ou du site) est plein, la transcription est enregistrée
   mais pas l'audio, et un message l'indique. L'espace utilisé s'affiche sous l'adresse e-mail.
 - **Limites par utilisateur et par heure** : 20 analyses, 30 traductions, 10 envois de PDF (5 destinataires maximum
