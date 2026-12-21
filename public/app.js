@@ -108,36 +108,68 @@ function definirStatut(element, texte, type = '') {
 // =========================================================
 // AUTHENTIFICATION
 // =========================================================
-let modeInscription = false;
+// 'connexion', 'inscription', 'oubli' (demande du lien) ou 'reinitialisation' (nouveau mot de passe)
+let modeAuth = 'connexion';
+let jetonReinitialisation = null;
 
 function messageAuth(texte, type = 'erreur') {
     definirStatut($('auth-message'), texte, type === 'succes' ? 'succes' : type === 'alerte' ? 'alerte' : 'erreur');
 }
 
-function basculerModeAuth() {
-    modeInscription = !modeInscription;
-    $('auth-title').textContent = modeInscription ? "Créer un compte" : "Connexion";
-    $('auth-sous-titre').textContent = modeInscription
-        ? "Quelques secondes suffisent. Vous recevrez un e-mail pour confirmer votre adresse."
-        : "Heureux de vous revoir. Connectez-vous pour retrouver vos documents.";
-    $('auth-onglet-connexion').setAttribute('aria-pressed', String(!modeInscription));
-    $('auth-onglet-inscription').setAttribute('aria-pressed', String(modeInscription));
-    $('auth-password').placeholder = modeInscription ? "8 caractères minimum" : "Votre mot de passe";
+const TEXTES_AUTH = {
+    connexion: {
+        titre: "Connexion", sousTitre: "Heureux de vous revoir. Connectez-vous pour retrouver vos documents.",
+        bouton: "Se connecter", bascule: "Pas encore de compte ?", lienBascule: "Créer un compte"
+    },
+    inscription: {
+        titre: "Créer un compte", sousTitre: "Quelques secondes suffisent. Vous recevrez un e-mail pour confirmer votre adresse.",
+        bouton: "Créer mon compte", bascule: "Déjà un compte ?", lienBascule: "Se connecter"
+    },
+    oubli: {
+        titre: "Mot de passe oublié", sousTitre: "Saisissez l'adresse de votre compte : nous vous enverrons un lien pour choisir un nouveau mot de passe.",
+        bouton: "Envoyer le lien", bascule: "Vous vous en souvenez ?", lienBascule: "Se connecter"
+    },
+    reinitialisation: {
+        titre: "Nouveau mot de passe", sousTitre: "Choisissez un nouveau mot de passe. Vos autres sessions seront déconnectées.",
+        bouton: "Enregistrer le mot de passe", bascule: "Finalement, pas besoin ?", lienBascule: "Se connecter"
+    }
+};
+
+function definirModeAuth(nouveau) {
+    modeAuth = nouveau;
+    if (nouveau !== 'reinitialisation') jetonReinitialisation = null;
+    const t = TEXTES_AUTH[nouveau];
+    const motDePasseNeuf = nouveau === 'inscription' || nouveau === 'reinitialisation';
+    $('auth-title').textContent = t.titre;
+    $('auth-sous-titre').textContent = t.sousTitre;
+    $('auth-onglet-connexion').setAttribute('aria-pressed', String(nouveau !== 'inscription'));
+    $('auth-onglet-inscription').setAttribute('aria-pressed', String(nouveau === 'inscription'));
+    $('auth-champ-email').hidden = nouveau === 'reinitialisation';
+    $('auth-champ-password').hidden = nouveau === 'oubli';
+    $('auth-oubli').hidden = nouveau !== 'connexion';
+    document.querySelector('.auth-carte').dataset.mode = nouveau;   // masque « Continuer avec Google » (voir app.css)
+    $('auth-password-libelle').textContent = nouveau === 'reinitialisation' ? "Nouveau mot de passe" : "Mot de passe";
+    $('auth-password').placeholder = motDePasseNeuf ? "8 caractères minimum" : "Votre mot de passe";
+    $('auth-password').autocomplete = motDePasseNeuf ? "new-password" : "current-password";
     majForceMotDePasse();
-    $('auth-btn').textContent = modeInscription ? "Créer mon compte" : "Se connecter";
-    $('auth-switch-text').textContent = modeInscription ? "Déjà un compte ?" : "Pas encore de compte ?";
-    $('auth-switch-link').textContent = modeInscription ? "Se connecter" : "Créer un compte";
-    $('auth-password').autocomplete = modeInscription ? "new-password" : "current-password";
+    $('auth-btn').textContent = t.bouton;
+    $('auth-switch-text').textContent = t.bascule;
+    $('auth-switch-link').textContent = t.lienBascule;
     $('auth-password-hint').hidden = true;
     $('auth-message').textContent = "";
     $('auth-renvoyer').hidden = true;
+}
+
+/** Lien « Créer un compte » / « Se connecter » sous le formulaire. */
+function basculerModeAuth() {
+    definirModeAuth(modeAuth === 'connexion' ? 'inscription' : 'connexion');
 }
 
 /** Indicateur de solidité du mot de passe (inscription seulement). */
 function majForceMotDePasse() {
     const zone = $('auth-force');
     const mdp = $('auth-password').value;
-    zone.hidden = !modeInscription || !mdp;
+    zone.hidden = !(modeAuth === 'inscription' || modeAuth === 'reinitialisation') || !mdp;
     if (zone.hidden) return;
     let points = 0;
     if (mdp.length >= 8) points++;
@@ -163,6 +195,9 @@ function basculerAffichageMotDePasse() {
 }
 
 async function gererConnexion() {
+    if (modeAuth === 'oubli') return demanderReinitialisation();
+    if (modeAuth === 'reinitialisation') return enregistrerNouveauMotDePasse();
+    const modeInscription = modeAuth === 'inscription';
     const email = $('auth-email').value.trim();
     const password = $('auth-password').value;
 
@@ -189,7 +224,7 @@ async function gererConnexion() {
         }
 
         if (modeInscription) {
-            basculerModeAuth();
+            definirModeAuth('connexion');
             $('auth-password').value = '';
             messageAuth(data.message || "Compte créé. Vérifiez vos e-mails pour l'activer.", 'succes');
         } else {
@@ -205,6 +240,77 @@ async function gererConnexion() {
         btn.disabled = false;
         btn.classList.remove('chargement');
     }
+}
+
+/** Envoie une requête du formulaire de connexion en désactivant le bouton principal le temps de la réponse. */
+async function requeteAuth(url, corps) {
+    const btn = $('auth-btn');
+    btn.disabled = true;
+    btn.classList.add('chargement');
+    $('auth-message').textContent = '';
+    try {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(corps)
+        });
+        return await response.json().catch(() => ({ success: false, error: "Réponse inattendue du serveur." }));
+    } catch {
+        return { success: false, error: "Erreur de connexion au serveur." };
+    } finally {
+        btn.disabled = false;
+        btn.classList.remove('chargement');
+    }
+}
+
+/** « Mot de passe oublié » : demande le lien par e-mail. */
+async function demanderReinitialisation() {
+    const email = $('auth-email').value.trim();
+    if (!email) return messageAuth("Saisissez votre adresse e-mail.");
+    const data = await requeteAuth('/api/mot-de-passe-oublie', { email });
+    if (data.success) messageAuth(data.message, 'succes');
+    else messageAuth(data.error || "Erreur.");
+}
+
+/** Lien reçu par e-mail : enregistre le nouveau mot de passe. */
+async function enregistrerNouveauMotDePasse() {
+    const password = $('auth-password').value;
+    if (password.length < 8) return messageAuth("Le mot de passe doit contenir au moins 8 caractères.");
+    const data = await requeteAuth('/api/reinitialiser-mot-de-passe', { jeton: jetonReinitialisation, password });
+    if (!data.success) {
+        if (data.code === 'LIEN_INVALIDE') {
+            definirModeAuth('oubli');
+            $('auth-password').value = '';
+        }
+        return messageAuth(data.error || "Erreur.");
+    }
+    // Les sessions ouvertes avant sont désormais refusées par le serveur : on oublie celle de cet appareil.
+    localStorage.removeItem('gemini_token');
+    definirModeAuth('connexion');
+    $('auth-email').value = data.email || '';
+    $('auth-password').value = '';
+    if ($('auth-password').type !== 'password') basculerAffichageMotDePasse();
+    messageAuth(data.message || "Mot de passe modifié. Vous pouvez maintenant vous connecter.", 'succes');
+    $('auth-password').focus();
+}
+
+/**
+ * Ouverture du lien « mot de passe oublié » : le jeton est dans le fragment (#reinitialisation=…).
+ * Renvoie true si l'écran du nouveau mot de passe est affiché.
+ */
+function traiterLienReinitialisation() {
+    const jeton = new URLSearchParams(window.location.hash.slice(1)).get('reinitialisation');
+    if (!jeton) return false;
+    history.replaceState(null, '', window.location.pathname); // efface le jeton de la barre d'adresse
+    if (!/^[0-9a-f]{64}$/.test(jeton)) {
+        definirModeAuth('oubli');
+        messageAuth("Ce lien est invalide. Demandez-en un nouveau.");
+        return true;
+    }
+    definirModeAuth('reinitialisation');
+    jetonReinitialisation = jeton;
+    $('auth-password').focus();
+    return true;
 }
 
 async function renvoyerVerification() {
@@ -3123,8 +3229,15 @@ function brancherEvenements() {
     $('auth-form').addEventListener('submit', (e) => { e.preventDefault(); gererConnexion(); });
     $('auth-switch-link').addEventListener('click', basculerModeAuth);
     $('auth-renvoyer').addEventListener('click', renvoyerVerification);
-    $('auth-onglet-connexion').addEventListener('click', () => { if (modeInscription) basculerModeAuth(); });
-    $('auth-onglet-inscription').addEventListener('click', () => { if (!modeInscription) basculerModeAuth(); });
+    $('auth-onglet-connexion').addEventListener('click', () => { if (modeAuth !== 'connexion') definirModeAuth('connexion'); });
+    $('auth-onglet-inscription').addEventListener('click', () => { if (modeAuth !== 'inscription') definirModeAuth('inscription'); });
+    $('auth-oubli').addEventListener('click', () => { definirModeAuth('oubli'); $('auth-email').focus(); });
+    // Lien « mot de passe oublié » ouvert alors que la page est déjà affichée : seul le fragment change.
+    window.addEventListener('hashchange', () => {
+        if (!new URLSearchParams(window.location.hash.slice(1)).has('reinitialisation')) return;
+        if (!$('app-section').hidden) seDeconnecter();
+        traiterLienReinitialisation();
+    });
     $('auth-voir-mdp').addEventListener('click', basculerAffichageMotDePasse);
     $('auth-password').addEventListener('input', majForceMotDePasse);
 
@@ -3311,6 +3424,8 @@ document.addEventListener('DOMContentLoaded', () => {
     viderDocument();
     afficherRetourVerification();
     chargerConfiguration();
+    // Lien « mot de passe oublié » : on reste sur l'écran du nouveau mot de passe, même si une session est ouverte.
+    if (traiterLienReinitialisation()) return;
     traiterRetourGoogle().finally(() => {
         if (token()) demarrerApplication();
     });
